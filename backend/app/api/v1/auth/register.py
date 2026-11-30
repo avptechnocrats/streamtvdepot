@@ -167,6 +167,7 @@ async def saas_register(payload: SaasRegisterRequest, db: AsyncSession = Depends
             "Regards,\nStreamTVDepot Team"
         ),
         client_id=client.id,
+        use_tenant_smtp=False,
         metadata={"client_slug": client.slug, "client_name": client.name},
     )
 
@@ -185,6 +186,7 @@ async def saas_register(payload: SaasRegisterRequest, db: AsyncSession = Depends
                 f"Country: {client.country or '-'}\n"
             ),
             client_id=client.id,
+            use_tenant_smtp=False,
             metadata={"client_slug": client.slug, "client_name": client.name},
         )
 

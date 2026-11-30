@@ -192,5 +192,5 @@ class SmtpTestRequest(BaseModel):
 
 class SmtpTestResponse(BaseModel):
     success: bool = True
-    message: str = "Test email sent successfully."
+    message: str = "SMTP server accepted the test email. Inbox delivery is not confirmed."
     debug: dict = Field(default_factory=dict)

@@ -38,45 +38,78 @@ def _non_empty(value: Any) -> str | None:
     return text if text else None
 
 
-async def _resolve_smtp_config(db: AsyncSession) -> ResolvedSmtpConfig | None:
-    # 1) Superadmin DB settings (primary)
+class SmtpConfigurationError(ValueError):
+    def __init__(self, message: str, source: str) -> None:
+        super().__init__(message)
+        self.source = source
+
+
+def _build_smtp_config(email_cfg: dict[str, Any], source: str) -> ResolvedSmtpConfig:
+    host = _non_empty(email_cfg.get("mail_server"))
+    username = _non_empty(email_cfg.get("mail_login"))
+    encrypted_password = email_cfg.get("mail_password_encrypted")
+    try:
+        password = decrypt_secret(encrypted_password) if encrypted_password else email_cfg.get("mail_password")
+    except Exception as exc:
+        raise SmtpConfigurationError("Saved SMTP password could not be decrypted. Re-enter it in email settings.", source) from exc
+    from_email = _non_empty(email_cfg.get("admin_email")) or (username if username and "@" in username else None)
+    missing = [
+        label for label, value in (
+            ("mail server", host), ("login", username), ("password", _non_empty(password)),
+            ("sender email", from_email),
+        ) if not value
+    ]
+    try:
+        port = int(email_cfg.get("mail_port"))
+        if not 1 <= port <= 65535:
+            raise ValueError
+    except (TypeError, ValueError, OverflowError):
+        missing.append("valid port (1-65535)")
+        port = 0
+    if from_email and ("@" not in from_email or "\n" in from_email or "\r" in from_email):
+        missing.append("valid sender email")
+    if missing or not host or not username or not password or not from_email:
+        raise SmtpConfigurationError(f"Incomplete SMTP configuration ({source}): {', '.join(missing)}.", source)
+    return ResolvedSmtpConfig(
+        host=host, port=port, username=username, password=password,
+        from_email=from_email, source=source,
+    )
+
+
+async def _resolve_smtp_config(
+    db: AsyncSession, client_id: uuid.UUID | None = None,
+    *, tenant_config: dict[str, Any] | None = None,
+) -> ResolvedSmtpConfig | None:
+    if client_id is not None:
+        if tenant_config is None:
+            client_result = await db.execute(select(Client).where(Client.id == client_id))
+            client = client_result.scalar_one_or_none()
+            if client is None:
+                raise SmtpConfigurationError("Tenant not found; refusing to use platform SMTP.", "tenant_db")
+            tenant_config = client.site_config or {}
+        tenant_cfg = tenant_config
+        if any(_non_empty(tenant_cfg.get(key)) for key in (
+            "mail_server", "mail_port", "mail_login", "mail_password", "mail_password_encrypted",
+        )):
+            return _build_smtp_config(tenant_cfg, "tenant_db")
+
     row_result = await db.execute(select(SuperadminSettings).limit(1))
     row = row_result.scalar_one_or_none()
     if row and row.config:
         email_cfg = (row.config or {}).get("email", {})
-        host = _non_empty(email_cfg.get("mail_server"))
-        port_raw = email_cfg.get("mail_port")
-        username = _non_empty(email_cfg.get("mail_login"))
-        encrypted_password = email_cfg.get("mail_password_encrypted")
-        password = _non_empty(decrypt_secret(encrypted_password)) if encrypted_password else None
-        from_email = _non_empty(email_cfg.get("admin_email")) or _non_empty(settings.EMAILS_FROM_EMAIL) or username
+        if any(_non_empty(email_cfg.get(key)) for key in (
+            "mail_server", "mail_login", "mail_password_encrypted",
+        )):
+            return _build_smtp_config(email_cfg, "superadmin_db")
 
-        if host and port_raw and username and password and from_email:
-            return ResolvedSmtpConfig(
-                host=host,
-                port=int(port_raw),
-                username=username,
-                password=password,
-                from_email=from_email,
-                source="superadmin_db",
-            )
-
-    # 2) .env fallback
-    env_host = _non_empty(settings.SMTP_HOST)
-    env_port = int(settings.SMTP_PORT) if settings.SMTP_PORT else None
-    env_user = _non_empty(settings.SMTP_USER)
-    env_password = _non_empty(settings.SMTP_PASSWORD)
-    env_from = _non_empty(settings.EMAILS_FROM_EMAIL) or env_user
-    if env_host and env_port and env_user and env_password and env_from:
-        return ResolvedSmtpConfig(
-            host=env_host,
-            port=env_port,
-            username=env_user,
-            password=env_password,
-            from_email=env_from,
-            source="env",
-        )
-
+    if _non_empty(settings.SMTP_USER) or _non_empty(settings.SMTP_PASSWORD):
+        return _build_smtp_config({
+            "mail_server": settings.SMTP_HOST,
+            "mail_port": settings.SMTP_PORT,
+            "mail_login": settings.SMTP_USER,
+            "mail_password": settings.SMTP_PASSWORD,
+            "admin_email": settings.EMAILS_FROM_EMAIL,
+        }, "env")
     return None
 
 
@@ -224,6 +257,7 @@ async def send_system_email(
     metadata: dict[str, Any] | None = None,
     body_html: str | None = None,
     attachments: list[tuple[str, bytes, str]] | None = None,
+    use_tenant_smtp: bool = True,
 ) -> bool:
     """Send a system email via configured SMTP.
     
@@ -238,11 +272,28 @@ async def send_system_email(
         metadata: Additional metadata for logging
         body_html: HTML email body (optional, for professional formatted emails)
         attachments: Optional list of (filename, content_bytes, subtype), e.g. PDF invoices
+        use_tenant_smtp: False for platform-owned mail associated with a client for audit purposes
     
     Returns:
         True if email sent successfully, False otherwise
     """
-    smtp_cfg = await _resolve_smtp_config(db)
+    try:
+        smtp_cfg = await _resolve_smtp_config(db, client_id if use_tenant_smtp else None)
+    except SmtpConfigurationError as exc:
+        await log_mail_event(
+            db,
+            event_key=event_key,
+            recipient_email=to_email,
+            recipient_name=to_name,
+            subject=subject,
+            status=MailDeliveryStatus.FAILED,
+            transport="smtp",
+            config_source=exc.source,
+            client_id=client_id,
+            error_message=str(exc),
+            metadata=metadata,
+        )
+        return False
     if smtp_cfg is None:
         await log_mail_event(
             db,
@@ -254,7 +305,7 @@ async def send_system_email(
             transport="smtp",
             config_source="missing",
             client_id=client_id,
-            error_message="No SMTP configuration found in superadmin settings or .env",
+            error_message="No SMTP configuration found in tenant settings, superadmin settings or .env",
             metadata=metadata,
         )
         return False

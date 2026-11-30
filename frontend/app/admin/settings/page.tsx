@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import ReactCrop, { type Crop, type PixelCrop, centerCrop, makeAspectCrop } from "react-image-crop";
 import "react-image-crop/dist/ReactCrop.css";
-import { Upload, Loader2, Check, X, Eye, EyeOff, ChevronDown, Settings, Pencil } from "lucide-react";
+import { Upload, Loader2, Check, X, Eye, EyeOff, ChevronDown, Settings, Pencil, Mail, ShieldCheck } from "lucide-react";
 import {
     fetchSiteSettings,
     saveSiteSettings,
@@ -53,6 +53,7 @@ const LANGUAGES = [
 ];
 
 type SmtpDebug = {
+    config_source?: string;
     credential_source?: {
         mail_server?: string;
         mail_port?: string;
@@ -114,7 +115,7 @@ function parseApiError(error: unknown): { message: string; debug?: SmtpDebug } {
 
 function SourceBadge({ source }: { source?: string }) {
     const token = source || "missing";
-    const cls = token === "db"
+    const cls = token === "db" || token === "tenant_db" || token === "superadmin_db"
         ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/20"
         : token === "env"
             ? "bg-amber-500/10 text-amber-300 border-amber-500/20"
@@ -129,6 +130,7 @@ function SmtpDebugPanel({ debug }: { debug: SmtpDebug | null }) {
     const src = debug.credential_source || {};
     return (
         <div className="rounded-lg border border-border bg-secondary/30 p-3 space-y-2">
+            {debug.config_source && <div className="flex flex-wrap items-center gap-2 text-[11px]"><span className="text-muted-foreground">SMTP configuration:</span><SourceBadge source={debug.config_source} /></div>}
             <div className="flex flex-wrap gap-2 text-[11px]">
                 <span className="text-muted-foreground">DB credentials used:</span>
                 <SourceBadge source={debug.used_db_stored_credentials ? "db" : "no"} />
@@ -142,6 +144,26 @@ function SmtpDebugPanel({ debug }: { debug: SmtpDebug | null }) {
                 <div className="flex items-center justify-between rounded border border-border px-2 py-1"><span className="text-muted-foreground">Password</span><SourceBadge source={src.mail_password} /></div>
                 <div className="sm:col-span-2 flex items-center justify-between rounded border border-border px-2 py-1"><span className="text-muted-foreground">From email</span><SourceBadge source={src.from_email} /></div>
             </div>
+        </div>
+    );
+}
+
+function AwsSesInfo({ mailServer }: { mailServer: string }) {
+    const host = mailServer.trim().toLowerCase();
+    const isMailManager = /(^|\.)mail-manager-smtp\.amazonaws\.com(?:\.cn)?$/.test(host);
+    const isSes = /^email-smtp(?:-fips)?\.[a-z0-9-]+\.(?:amazonaws\.com(?:\.cn)?|api\.aws)$/.test(host);
+    if (!isMailManager && !isSes) return null;
+
+    return (
+        <div className="rounded-lg border border-sky-500/30 bg-sky-500/5 px-4 py-3 space-y-1">
+            <p className="text-xs font-semibold text-foreground">{isMailManager ? "AWS SES Mail Manager detected" : "AWS SES SMTP detected"}</p>
+            <ul className="text-xs text-muted-foreground space-y-1 list-disc list-inside break-words">
+                <li>Admin Email is the sender. Verify this address or its domain in SES in the same AWS region.</li>
+                <li>If the SES account is in sandbox mode, recipients must also be verified. Production access is required to email other customers.</li>
+                <li>{isMailManager ? "Use the raw username and password from the Mail Manager credentials file, with STARTTLS on port 587." : "Use region-specific SES SMTP credentials, not AWS console credentials or a raw AWS secret access key. Use port 587 (STARTTLS) or 465 (TLS)."}</li>
+                {isMailManager && <li>The ingress endpoint needs a matching Send to internet rule and a role permitted to send through SES.</li>}
+                <li>SMTP acceptance does not confirm delivery. Check SES bounce and suppression events{isMailManager ? " and Mail Manager rule-execution logs" : ""} if mail does not arrive.</li>
+            </ul>
         </div>
     );
 }
@@ -547,7 +569,7 @@ function ClientEmailTab({ data, onSaved, pushToast }: { data: SiteSettingsOut["e
     const testEmailError = !testToEmail.trim() ? "Recipient email is required." : (!isValidEmail(testToEmail) ? "Enter a valid recipient email." : "");
     const testSubjectError = !testSubject.trim() ? "Subject is required." : "";
     const testMessageError = !testMessage.trim() ? "Message is required." : "";
-    const canTest = !testing && !testEmailError && !testSubjectError && !testMessageError;
+    const canTest = !testing && !testEmailError && !testSubjectError && !testMessageError && !adminEmailError && !portError;
 
     const handleSave = useCallback(async () => {
         if (adminEmailError || portError) {
@@ -567,8 +589,8 @@ function ClientEmailTab({ data, onSaved, pushToast }: { data: SiteSettingsOut["e
     }, [adminEmail, adminEmailError, portError, mailServer, mailPort, mailLogin, mailPassword, onSaved, pushToast]);
 
     const handleTest = useCallback(async () => {
-        if (testEmailError || testSubjectError || testMessageError) {
-            pushToast(testEmailError || testSubjectError || testMessageError, "error");
+        if (testEmailError || testSubjectError || testMessageError || adminEmailError || portError) {
+            pushToast(testEmailError || testSubjectError || testMessageError || adminEmailError || portError, "error");
             return;
         }
         setLastTestDebug(null);
@@ -576,15 +598,16 @@ function ClientEmailTab({ data, onSaved, pushToast }: { data: SiteSettingsOut["e
         try {
             const res = await testSiteSmtpConnection({
                 to_email: testToEmail.trim(),
+                admin_email: adminEmail.trim() || undefined,
                 subject: testSubject.trim(),
                 message: testMessage.trim(),
-                mail_server: mailServer.trim() || undefined,
+                mail_server: mailServer.trim(),
                 mail_port: mailPort ? parseInt(mailPort, 10) : undefined,
-                mail_login: mailLogin.trim() || undefined,
+                mail_login: mailLogin.trim(),
                 mail_password: mailPassword || undefined,
             });
             setLastTestDebug(res.debug || null);
-            pushToast(res.message || "Test email sent successfully.");
+            pushToast(res.message || "SMTP server accepted the test email. Inbox delivery is not confirmed.");
         } catch (error) {
             const parsed = parseApiError(error);
             setLastTestDebug(parsed.debug || null);
@@ -592,7 +615,7 @@ function ClientEmailTab({ data, onSaved, pushToast }: { data: SiteSettingsOut["e
         } finally {
             setTesting(false);
         }
-    }, [testEmailError, testSubjectError, testMessageError, testToEmail, testSubject, testMessage, mailServer, mailPort, mailLogin, mailPassword, pushToast]);
+    }, [testEmailError, testSubjectError, testMessageError, adminEmailError, portError, testToEmail, testSubject, testMessage, adminEmail, mailServer, mailPort, mailLogin, mailPassword, pushToast]);
 
     const isBrevo = mailServer.trim().toLowerCase() === "smtp-relay.brevo.com";
     const loginLooksInvalid = isBrevo && mailLogin.trim() !== "" && !mailLogin.includes("@");
@@ -602,6 +625,7 @@ function ClientEmailTab({ data, onSaved, pushToast }: { data: SiteSettingsOut["e
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
                 <SectionCard>
                     <SectionHeading>Email Settings</SectionHeading>
+                    <AwsSesInfo mailServer={mailServer} />
                     {isBrevo && (
                         <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 space-y-1">
                             <p className="text-xs font-semibold text-amber-400">Brevo SMTP detected</p>
@@ -612,7 +636,7 @@ function ClientEmailTab({ data, onSaved, pushToast }: { data: SiteSettingsOut["e
                         </div>
                     )}
                     <div className="space-y-4">
-                        <FormField label="Admin Email" hint="Contact Us form submissions and system notifications are sent to this address.">
+                        <FormField label="Admin Email" hint="Sender for tenant SMTP and destination for admin notifications. Use a sender verified with your mail provider.">
                             <TextInput value={adminEmail} onChange={setAdminEmail} placeholder="admin@example.com" />
                             {adminEmailError && <p className="text-xs text-destructive">{adminEmailError}</p>}
                         </FormField>
@@ -815,15 +839,24 @@ function ClientAdminSettings() {
 
     useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
 
+    const tabs = [
+        { label: "General", icon: Settings, color: "text-sky-500" },
+        { label: "Email Settings", icon: Mail, color: "text-emerald-500" },
+        { label: "Social Auth", icon: ShieldCheck, color: "text-amber-500" },
+    ] as const;
+
     return (
-        <div className="p-6 md:p-8 space-y-6 max-w-4xl">
+        <div className="p-6 md:p-8 space-y-6">
             <div className="space-y-1">
                 <h1 className="text-2xl font-display font-bold text-foreground">Settings</h1>
                 <p className="text-sm text-muted-foreground">Configure your platform's identity, branding, and email delivery.</p>
             </div>
             <div className="flex gap-1 border-b border-border">
-                {(["General", "Email", "Social Auth"] as const).map((tab) => (
-                    <button key={tab} onClick={() => setActiveTab(tab)} className={`px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${activeTab === tab ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}>{tab}</button>
+                {tabs.map(({ label, icon: Icon, color }) => (
+                    <button key={label} onClick={() => setActiveTab(label)} className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${activeTab === label ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
+                        <Icon size={16} aria-hidden="true" className={color} />
+                        {label}
+                    </button>
                 ))}
             </div>
             <div className="pt-2">
@@ -969,7 +1002,7 @@ function SAEmailTab({ data, onSaved, pushToast }: { data: SuperadminSettingsOut[
                 mail_password: mailPassword || undefined,
             });
             setLastTestDebug(res.debug || null);
-            pushToast(res.message || "Test email sent successfully.");
+            pushToast(res.message || "SMTP server accepted the test email. Inbox delivery is not confirmed.");
         } catch (error) {
             const parsed = parseApiError(error);
             setLastTestDebug(parsed.debug || null);
@@ -987,6 +1020,7 @@ function SAEmailTab({ data, onSaved, pushToast }: { data: SuperadminSettingsOut[
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-start">
                 <SectionCard>
                     <SectionHeading>Email Settings</SectionHeading>
+                    <AwsSesInfo mailServer={mailServer} />
                     {isBrevo && (
                         <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 px-4 py-3 space-y-1">
                             <p className="text-xs font-semibold text-amber-400">Brevo SMTP detected</p>
@@ -997,7 +1031,7 @@ function SAEmailTab({ data, onSaved, pushToast }: { data: SuperadminSettingsOut[
                         </div>
                     )}
                     <div className="space-y-4">
-                        <Field label="Administration Email" hint="System notifications are sent to this address.">
+                        <Field label="Administration Email" hint="Sender for platform SMTP and destination for system notifications. Use a verified sender.">
                             <input type="text" value={adminEmail} onChange={(e) => setAdminEmail(e.target.value)} placeholder="admin@example.com" className={inputCls} />
                             {adminEmailError && <p className="text-xs text-destructive">{adminEmailError}</p>}
                         </Field>
