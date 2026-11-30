@@ -47,11 +47,20 @@ export default function CategoriesPage() {
     const [search, setSearch] = useState("");
     const [debouncedSearch, setDebouncedSearch] = useState("");
     const [contentTypeFilter, setContentTypeFilter] = useState<ContentTypeFilter>("all");
+    const [filterReady, setFilterReady] = useState(false);
     const [confirmDelete, setConfirmDelete] = useState<CategoryOut | null>(null);
     const [toastMsg, setToastMsg] = useState<{ text: string; ok: boolean } | null>(null);
     const [dragIndex, setDragIndex] = useState<number | null>(null);
     const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
     const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+    useEffect(() => {
+        const tab = new URLSearchParams(window.location.search).get("tab");
+        if (FILTER_TABS.some((filter) => filter.key === tab)) {
+            setContentTypeFilter(tab as ContentTypeFilter);
+        }
+        setFilterReady(true);
+    }, []);
 
     function toast(text: string, ok = true) {
         setToastMsg({ text, ok });
@@ -90,8 +99,8 @@ export default function CategoriesPage() {
     }, [page, debouncedSearch, contentTypeFilter]);
 
     useEffect(() => {
-        fetchCategories();
-    }, [fetchCategories]);
+        if (filterReady) fetchCategories();
+    }, [fetchCategories, filterReady]);
 
     const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
@@ -160,7 +169,13 @@ export default function CategoriesPage() {
                         return (
                             <button
                                 key={key}
-                                onClick={() => setContentTypeFilter(key)}
+                                onClick={() => {
+                                    setContentTypeFilter(key);
+                                    const url = new URL(window.location.href);
+                                    if (key === "all") url.searchParams.delete("tab");
+                                    else url.searchParams.set("tab", key);
+                                    window.history.replaceState(null, "", url);
+                                }}
                                 className={`flex items-center gap-2 px-3 py-0.5 rounded-lg text-sm font-medium transition-colors ${
                                     contentTypeFilter === key
                                         ? "bg-card text-foreground shadow-sm border border-border/50"
@@ -248,6 +263,7 @@ export default function CategoriesPage() {
                         <CategoryCard
                             key={cat.id}
                             category={cat}
+                            activeTab={contentTypeFilter}
                             onDelete={() => setConfirmDelete(cat)}
                             canDrag={canDrag}
                             isDragging={dragIndex === index}

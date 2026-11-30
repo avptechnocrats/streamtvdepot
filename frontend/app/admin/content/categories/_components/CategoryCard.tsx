@@ -12,6 +12,7 @@ const CONTENT_TYPE_COLORS: Record<string, string> = {
 
 export interface CategoryCardProps {
     category: CategoryOut;
+    activeTab: string;
     onDelete: () => void;
     canDrag?: boolean;
     isDragging?: boolean;
@@ -24,6 +25,7 @@ export interface CategoryCardProps {
 
 export function CategoryCard({
     category,
+    activeTab,
     onDelete,
     canDrag,
     isDragging,
@@ -120,7 +122,7 @@ export function CategoryCard({
 
             <div className="flex items-center gap-1 w-24 shrink-0 justify-center">
                 <Link
-                    href={`/admin/content/categories/${category.id}/edit`}
+                    href={`/admin/content/categories/${category.id}/edit${activeTab === "all" ? "" : `?tab=${encodeURIComponent(activeTab)}`}`}
                     className="rounded-md p-2 text-muted-foreground hover:bg-muted hover:text-foreground"
                     title="Edit"
                 >
