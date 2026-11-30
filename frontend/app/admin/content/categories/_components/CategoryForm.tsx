@@ -192,7 +192,8 @@ export function CategoryForm({ mode, categoryId, defaultValues }: CategoryFormPr
             } else {
                 await createCategory(payload);
             }
-            router.push("/admin/content/categories");
+            const tab = mode === "edit" ? new URLSearchParams(window.location.search).get("tab") : null;
+            router.push(tab && tab !== "all" ? `/admin/content/categories?${new URLSearchParams({ tab })}` : "/admin/content/categories");
         } catch (err: unknown) {
             setError("root", {
                 message: err instanceof Error ? err.message : "Failed to save category",

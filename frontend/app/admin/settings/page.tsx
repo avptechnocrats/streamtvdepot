@@ -840,9 +840,9 @@ function ClientAdminSettings() {
     useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
 
     const tabs = [
-        { label: "General", icon: Settings, color: "text-sky-500" },
-        { label: "Email Settings", icon: Mail, color: "text-emerald-500" },
-        { label: "Social Auth", icon: ShieldCheck, color: "text-amber-500" },
+        { value: "General", label: "General", icon: Settings, color: "text-sky-500" },
+        { value: "Email", label: "Email Settings", icon: Mail, color: "text-emerald-500" },
+        { value: "Social Auth", label: "Social Auth", icon: ShieldCheck, color: "text-amber-500" },
     ] as const;
 
     return (
@@ -852,8 +852,8 @@ function ClientAdminSettings() {
                 <p className="text-sm text-muted-foreground">Configure your platform's identity, branding, and email delivery.</p>
             </div>
             <div className="flex gap-1 border-b border-border">
-                {tabs.map(({ label, icon: Icon, color }) => (
-                    <button key={label} onClick={() => setActiveTab(label)} className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${activeTab === label ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
+                {tabs.map(({ value, label, icon: Icon, color }) => (
+                    <button key={value} onClick={() => setActiveTab(value)} className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${activeTab === value ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
                         <Icon size={16} aria-hidden="true" className={color} />
                         {label}
                     </button>
