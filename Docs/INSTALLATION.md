@@ -78,6 +78,36 @@ REDIS_PORT=6379
 
 ---
 
+## Email Delivery
+
+Tenant-scoped mail (storefront verification, password resets, contact notifications,
+payment receipts, and renewal notices) selects a complete configuration in this order:
+
+1. The tenant's saved Admin > Settings > Email configuration.
+2. SuperAdmin email configuration when tenant SMTP is not configured.
+3. Backend `.env` SMTP configuration when neither saved configuration is configured.
+
+SMTP credentials and the sender are never combined across these sources. A partially
+configured source fails with a mail-log entry; delivery or authentication failures do
+not switch to another provider. Platform-owned mail uses SuperAdmin settings, then
+`.env`; `use_tenant_smtp=False` preserves that behavior when a tenant ID is also
+provided for audit logging. Mail logs identify `tenant_db`, `superadmin_db`, or `env`.
+
+Admin Email is the SMTP sender as well as an admin notification address. Tenant SMTP
+passwords are encrypted using the existing `DRM_FERNET_KEY` when email settings are
+saved. Legacy plaintext passwords remain readable and are encrypted on the next email
+settings save. Keep the encryption key stable and consistent across API and workers.
+
+The tenant SMTP test uses this same hierarchy, with draft fields overriding only that
+tenant's saved values. A successful SMTP response means acceptance, not inbox delivery.
+
+For AWS SES, verify the sender address or domain in the endpoint's AWS region. Sandbox
+accounts also require verified recipients; request production access before sending
+to arbitrary customers. Mail Manager SMTP additionally requires a matching Send to
+internet rule and its SES sending role. The Email tab detects regional SES SMTP and
+Mail Manager hostnames and shows these requirements; detection does not query AWS or
+certify verification, production access, or delivery status.
+
 ## Storefront Signup Protection
 
 All tenants' email/password signups require a self-hosted ALTCHA proof and an empty

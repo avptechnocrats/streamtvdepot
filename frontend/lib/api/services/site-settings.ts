@@ -122,6 +122,7 @@ export interface LogoPresignResponse {
 
 export interface SmtpTestRequest {
     to_email: string;
+    admin_email?: string;
     message: string;
     subject: string;
     mail_server?: string;
@@ -131,6 +132,7 @@ export interface SmtpTestRequest {
 }
 
 export interface SmtpTestDebug {
+    config_source?: string;
     credential_source?: {
         mail_server?: string;
         mail_port?: string;

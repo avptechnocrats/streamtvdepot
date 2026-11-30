@@ -11,10 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_current_client_admin
+from app.core.security import encrypt_secret
 from app.core.smtp import send_email_via_smtp
 from app.core.email_templates import generate_professional_email_html
 from app.core.storage import cache_logo_locally, get_s3_client, presign_get_url
-from app.core.system_mail import get_client_logo_url, get_platform_logo_url
+from app.core.system_mail import SmtpConfigurationError, _resolve_smtp_config, get_client_logo_url, get_platform_logo_url
 from app.models.superadmin.client import Client
 from app.models.superadmin.settings import SuperadminSettings
 from app.schemas.client.site_settings import (
@@ -163,7 +164,7 @@ def _build_response(cfg: dict, client_name: str | None = None) -> SiteSettingsOu
             mail_server=cfg.get("mail_server"),
             mail_port=cfg.get("mail_port"),
             mail_login=cfg.get("mail_login"),
-            mail_password_set=bool(cfg.get("mail_password")),
+            mail_password_set=bool(cfg.get("mail_password_encrypted") or cfg.get("mail_password")),
         ),
         social_auth=SocialAuthSettingsOut(
             google=GoogleOAuthSettingsOut(
@@ -268,7 +269,13 @@ async def save_site_settings(
         if e.mail_login is not None:
             cfg["mail_login"] = e.mail_login
         if e.mail_password is not None:
-            cfg["mail_password"] = e.mail_password
+            if e.mail_password:
+                cfg["mail_password_encrypted"] = encrypt_secret(e.mail_password)
+            else:
+                cfg.pop("mail_password_encrypted", None)
+            cfg.pop("mail_password", None)
+        elif cfg.get("mail_password"):
+            cfg["mail_password_encrypted"] = encrypt_secret(cfg.pop("mail_password"))
 
     if payload.social_auth is not None:
         s = payload.social_auth
@@ -318,50 +325,40 @@ async def test_site_smtp_connection(
     client = await _get_client(admin._client_id, db)
     cfg: dict = dict(client.site_config) if client.site_config else {}
 
-    raw_mail_server, mail_server_source = _resolve_field(payload.mail_server, cfg.get("mail_server"), settings.SMTP_HOST)
-    raw_mail_port, mail_port_source = _resolve_field(payload.mail_port, cfg.get("mail_port"), settings.SMTP_PORT)
-    raw_mail_login, mail_login_source = _resolve_field(payload.mail_login, cfg.get("mail_login"), settings.SMTP_USER)
-    raw_mail_password, mail_password_source = _resolve_field(payload.mail_password, cfg.get("mail_password"), settings.SMTP_PASSWORD)
-    # Sender should prefer admin email in DB, then env sender, then resolved login.
-    resolved_from_email, from_email_source = _resolve_field(None, cfg.get("admin_email"), settings.EMAILS_FROM_EMAIL)
-
-    mail_server = str(raw_mail_server).strip() if raw_mail_server is not None else ""
-    mail_port = int(raw_mail_port) if raw_mail_port is not None else None
-    mail_login = str(raw_mail_login).strip() if raw_mail_login is not None else ""
-    mail_password = str(raw_mail_password) if raw_mail_password is not None else None
-    from_email = str(resolved_from_email).strip() if resolved_from_email is not None else ""
-    if not from_email and mail_login:
-        from_email = mail_login
-        from_email_source = "mail_login"
-
-    debug: dict[str, Any] = {
-        "credential_source": {
-            "mail_server": mail_server_source,
-            "mail_port": mail_port_source,
-            "mail_login": mail_login_source,
-            "mail_password": mail_password_source,
-            "from_email": from_email_source,
-        },
-        "used_db_stored_credentials": any(
-            source == "db"
-            for source in (mail_server_source, mail_port_source, mail_login_source, mail_password_source, from_email_source)
-        ),
-        "used_env_fallback": any(
-            source == "env"
-            for source in (mail_server_source, mail_port_source, mail_login_source, mail_password_source, from_email_source)
-        ),
+    overrides = payload.model_dump(exclude={"to_email", "subject", "message"}, exclude_none=True)
+    draft_cfg = {**cfg, **overrides}
+    if "mail_password" in overrides:
+        draft_cfg.pop("mail_password_encrypted", None)
+    sources = {
+        field: "payload" if field in overrides else "db" if draft_cfg.get(field) else "missing"
+        for field in ("mail_server", "mail_port", "mail_login", "mail_password", "admin_email")
     }
+    if "mail_password" not in overrides and cfg.get("mail_password_encrypted"):
+        sources["mail_password"] = "db"
+    sources["from_email"] = sources.pop("admin_email")
+    debug: dict[str, Any] = {
+        "credential_source": sources,
+        "used_db_stored_credentials": "db" in sources.values(),
+        "used_env_fallback": False,
+    }
+    try:
+        smtp_cfg = await _resolve_smtp_config(db, admin._client_id, tenant_config=draft_cfg)
+    except SmtpConfigurationError as exc:
+        debug["config_source"] = exc.source
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={"message": str(exc), "debug": debug}) from exc
+    if smtp_cfg is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={"message": "No SMTP configuration is available.", "debug": debug})
+    debug["config_source"] = smtp_cfg.source
+    if smtp_cfg.source != "tenant_db":
+        sources.update({field: smtp_cfg.source for field in sources})
+    elif sources["from_email"] == "missing":
+        sources["from_email"] = "mail_login"
+    debug["used_db_stored_credentials"] = any(source in {"db", "superadmin_db"} for source in sources.values())
+    debug["used_env_fallback"] = smtp_cfg.source == "env"
 
-    if not mail_server:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={"message": "Mail server is required.", "debug": debug})
-    if not mail_port:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={"message": "Mail port is required.", "debug": debug})
-    if not mail_login:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={"message": "Mail login is required.", "debug": debug})
-    if not mail_password:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={"message": "Mail password is required.", "debug": debug})
-    if not from_email:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail={"message": "Administration email or mail login is required.", "debug": debug})
+    mail_server, mail_port = smtp_cfg.host, smtp_cfg.port
+    mail_login, mail_password = smtp_cfg.username, smtp_cfg.password
+    from_email = smtp_cfg.from_email
 
     # Generate professional HTML email with client logo
     client = await _get_client(admin._client_id, db)

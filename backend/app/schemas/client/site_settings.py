@@ -145,6 +145,7 @@ class SiteSettingsOut(BaseModel):
 
 class SmtpTestRequest(BaseModel):
     to_email: EmailStr
+    admin_email: Optional[EmailStr] = None
     message: str = Field(..., min_length=1, max_length=5000)
     subject: str = Field(..., min_length=1, max_length=255)
     mail_server: Optional[str] = Field(None, max_length=255)
@@ -155,7 +156,7 @@ class SmtpTestRequest(BaseModel):
 
 class SmtpTestResponse(BaseModel):
     success: bool = True
-    message: str = "Test email sent successfully."
+    message: str = "SMTP server accepted the test email. Inbox delivery is not confirmed."
     debug: dict = Field(default_factory=dict)
 
 
