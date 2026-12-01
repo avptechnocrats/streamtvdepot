@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AlertCircle, ArrowLeft, Clapperboard, Eye, EyeOff, Film, Loader2, MailCheck, Tv } from "lucide-react";
@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/hooks/use-auth";
-import { userLogin, userResendVerification, userVerifyEmail } from "@/lib/services/user-auth";
+import { userLogin, userResendVerification, userVerifyEmail, userSendPhoneOtp, userVerifyLoginChallenge, type LoginChallenge } from "@/lib/services/user-auth";
 import { fetchSocialAuthConfig } from "@/lib/services/site-settings";
 import SiteLogo from "@/components/SiteLogo";
 import { useTenantName } from "@/hooks/use-tenant-name";
@@ -24,6 +24,7 @@ export default function LoginForm() {
         ? requestedReturnTo
         : "/";
     const { login, user, isLoading: authLoading } = useAuth();
+    const loginRedirecting = useRef(false);
 
     const [email, setEmail] = useState("");
     const [password, setPassword] = useState("");
@@ -38,6 +39,10 @@ export default function LoginForm() {
     const [resending, setResending] = useState(false);
     const [googleEnabled, setGoogleEnabled] = useState(false);
     const [oauthLoading, setOauthLoading] = useState(true);
+    const [loginMode, setLoginMode] = useState<"email" | "phone">("email");
+    const [phone, setPhone] = useState("");
+    const [challenge, setChallenge] = useState<LoginChallenge | null>(null);
+    const [loginOtp, setLoginOtp] = useState("");
 
     useEffect(() => {
         const loadOAuthConfig = async () => {
@@ -55,7 +60,7 @@ export default function LoginForm() {
     }, []);
 
     useEffect(() => {
-        if (!authLoading && user) {
+        if (!authLoading && user && !loginRedirecting.current) {
             router.replace(returnTo);
         }
     }, [authLoading, router, returnTo, user]);
@@ -69,15 +74,62 @@ export default function LoginForm() {
         setResendNotice(null);
         setLoading(true);
         try {
-            const tokens = await userLogin({ email, password });
-            login(tokens.access_token, tokens.refresh_token);
-            router.replace(tokens.requires_subscription
-                ? `/pricing?returnTo=${encodeURIComponent(returnTo)}`
-                : returnTo);
+            setChallenge(await userLogin({ email, password }));
         } catch (err) {
             const msg = err instanceof Error ? err.message : "Login failed";
             setError(msg);
             setNeedsVerification(msg.toLowerCase().includes("email not verified"));
+        } finally {
+            setLoading(false);
+        }
+    }
+
+    async function handlePhoneSubmit(e: React.FormEvent) {
+        e.preventDefault();
+        setError(null);
+        const normalized = phone.trim().replace(/[\s()-]/g, "");
+        if (!/^\+[1-9][0-9]{6,14}$/.test(normalized)) {
+            setError("Enter a phone number with its country code, such as +12025550123.");
+            return;
+        }
+        setLoading(true);
+        try {
+            const result = await userSendPhoneOtp(normalized);
+            setPhone(normalized);
+            setChallenge(result);
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "Phone sign-in failed.");
+        } finally {
+            setLoading(false);
+        }
+    }
+
+    async function handleChallengeResend() {
+        setError(null);
+        setLoading(true);
+        try {
+            const result = loginMode === "phone" ? await userSendPhoneOtp(phone) : await userLogin({ email, password });
+            setChallenge(result);
+            setLoginOtp("");
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "Could not resend the codes.");
+        } finally {
+            setLoading(false);
+        }
+    }
+
+    async function handleChallengeVerify(event: React.FormEvent) {
+        event.preventDefault();
+        if (!challenge) return;
+        setError(null);
+        setLoading(true);
+        try {
+            const tokens = await userVerifyLoginChallenge(challenge.challenge_id, loginOtp);
+            loginRedirecting.current = true;
+            login(tokens.access_token, tokens.refresh_token);
+            router.replace(tokens.requires_subscription ? `/pricing?returnTo=${encodeURIComponent(returnTo)}` : returnTo);
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "Verification failed.");
         } finally {
             setLoading(false);
         }
@@ -106,11 +158,8 @@ export default function LoginForm() {
                 setError("Invalid OTP. Please try again.");
                 return;
             }
-            const tokens = await userLogin({ email, password });
-            login(tokens.access_token, tokens.refresh_token);
-            router.replace(tokens.requires_subscription
-                ? `/pricing?returnTo=${encodeURIComponent(returnTo)}`
-                : returnTo);
+            setNeedsVerification(false);
+            setChallenge(await userLogin({ email, password }));
         } catch (err) {
             setError(err instanceof Error ? err.message : "Invalid OTP. Please try again.");
         } finally {
@@ -143,6 +192,7 @@ export default function LoginForm() {
                     return;
                 }
 
+                loginRedirecting.current = true;
                 login(accessToken, refreshToken);
                 router.replace(returnTo);
             }
@@ -251,7 +301,27 @@ export default function LoginForm() {
                     </Button>
                     )}
 
-                    <form onSubmit={handleSubmit} className="space-y-5">
+                    <div className="mb-5 grid grid-cols-2 rounded-md border border-border p-1">
+                        {(["email", "phone"] as const).map((mode) => (
+                            <button key={mode} type="button" disabled={loading || verifying} aria-pressed={loginMode === mode} onClick={() => { setLoginMode(mode); setChallenge(null); setLoginOtp(""); setError(null); }} className={`rounded px-3 py-2 text-sm font-medium ${loginMode === mode ? "bg-secondary text-foreground" : "text-muted-foreground"}`}>
+                                {mode === "email" ? "Email" : "Phone"}
+                            </button>
+                        ))}
+                    </div>
+
+                    {challenge ? <form onSubmit={handleChallengeVerify} className="space-y-5">
+                        <p className="text-sm text-muted-foreground">{challenge.message}</p>
+                        <div className="space-y-2">
+                            <Label htmlFor="login-otp">Verification code</Label>
+                            <Input id="login-otp" inputMode="numeric" autoComplete="one-time-code" value={loginOtp} onChange={(event) => setLoginOtp(event.target.value.replace(/\D/g, "").slice(0, 6))} maxLength={6} required className="h-12" />
+                        </div>
+                        {error && <div role="alert" className="flex items-start gap-2 text-sm text-destructive bg-destructive/10 border border-destructive/20 rounded-lg px-3 py-2.5"><AlertCircle size={16} className="mt-0.5 shrink-0" />{error}</div>}
+                        <Button type="submit" className="w-full h-12 text-base font-semibold" disabled={loading || loginOtp.length !== 6}>
+                            {loading ? <Loader2 size={16} className="animate-spin" /> : "Verify and sign in"}
+                        </Button>
+                        <button type="button" disabled={loading} onClick={handleChallengeResend} className="w-full text-sm text-primary disabled:opacity-60">Resend code</button>
+                        <button type="button" disabled={loading} onClick={() => { setChallenge(null); setLoginOtp(""); setError(null); }} className="w-full text-sm text-primary disabled:opacity-60">Back to sign in</button>
+                    </form> : loginMode === "email" ? <form onSubmit={handleSubmit} className="space-y-5">
                         <div className="space-y-2">
                             <Label htmlFor="email" className="text-sm font-medium">Email address</Label>
                             <Input
@@ -345,7 +415,16 @@ export default function LoginForm() {
                                 : "Sign In"
                             }
                         </Button>
-                    </form>
+                    </form> : <form onSubmit={handlePhoneSubmit} className="space-y-5">
+                        <div className="space-y-2">
+                            <Label htmlFor="phone">Phone number</Label>
+                            <Input id="phone" type="tel" autoComplete="tel" placeholder="+12025550123" value={phone} disabled={loading} onChange={(event) => setPhone(event.target.value)} required className="h-12" />
+                        </div>
+                        {error && <div role="alert" className="flex items-start gap-2 text-sm text-destructive bg-destructive/10 border border-destructive/20 rounded-lg px-3 py-2.5"><AlertCircle size={16} className="mt-0.5 shrink-0" />{error}</div>}
+                        <Button type="submit" className="w-full h-12 text-base font-semibold" disabled={loading}>
+                            {loading ? <Loader2 size={16} className="animate-spin" /> : "Send code"}
+                        </Button>
+                    </form>}
 
                     <div className="my-6 flex items-center gap-3 text-xs text-muted-foreground">
                         <span aria-hidden="true" className="h-px flex-1 bg-border/60" />

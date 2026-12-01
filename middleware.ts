@@ -52,7 +52,7 @@ function resolveSlug(request: NextRequest): string | null {
 // ── Auth constants ────────────────────────────────────────────────────────────
 
 /** Actions that require client_slug injected into the request body. */
-const SLUG_REQUIRED = new Set(["signup", "signup-challenge", "login", "forgot-password", "google-login", "verify-email", "resend-verification"]);
+const SLUG_REQUIRED = new Set(["signup", "signup-challenge", "login", "forgot-password", "google-login", "verify-email", "resend-verification", "phone-otp-send", "phone-otp-verify", "login-verify"]);
 
 /** Actions that require forwarding the caller's Authorization header. */
 const AUTH_REQUIRED = new Set(["change-password"]);
@@ -69,6 +69,9 @@ const BACKEND_PATH: Record<string, string> = {
     "google-login": "google-login",
     "verify-email": "verify-email",
     "resend-verification": "resend-verification",
+    "phone-otp-send": "phone-otp/send",
+    "phone-otp-verify": "phone-otp/verify",
+    "login-verify": "login/verify",
 };
 
 // ── Middleware ────────────────────────────────────────────────────────────────

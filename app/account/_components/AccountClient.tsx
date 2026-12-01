@@ -22,6 +22,8 @@ import {
     getMyProfile,
     uploadMyAvatar,
     updateMyProfile,
+    sendPhoneVerification,
+    confirmPhoneVerification,
     type UserProfile,
     type UpdateProfilePayload,
 } from "@/lib/services/user-auth";
@@ -52,6 +54,12 @@ export default function AccountClient() {
     const [isAvatarPopupOpen, setIsAvatarPopupOpen] = useState(false);
     const [avatarImageLoaded, setAvatarImageLoaded] = useState(false);
     const [avatarPopupImageLoaded, setAvatarPopupImageLoaded] = useState(false);
+    const [verifyPhoneOpen, setVerifyPhoneOpen] = useState(false);
+    const [verifyPhonePassword, setVerifyPhonePassword] = useState("");
+    const [verifyPhoneOtp, setVerifyPhoneOtp] = useState("");
+    const [verifyPhoneSent, setVerifyPhoneSent] = useState(false);
+    const [verifyPhoneBusy, setVerifyPhoneBusy] = useState(false);
+    const [verifyPhoneMessage, setVerifyPhoneMessage] = useState<string | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const objectPreviewRef = useRef<string | null>(null);
 
@@ -86,6 +94,31 @@ export default function AccountClient() {
         setSaveError(null);
         setAvatarImageLoaded(false);
         setEditing(true);
+    }
+
+    async function handlePhoneVerification() {
+        if (!accessToken) return;
+        setVerifyPhoneBusy(true);
+        setVerifyPhoneMessage(null);
+        try {
+            if (!verifyPhoneSent) {
+                const result = await sendPhoneVerification(verifyPhonePassword, accessToken);
+                setVerifyPhoneSent(true);
+                setVerifyPhoneMessage(result.message);
+                setVerifyPhonePassword("");
+            } else {
+                const updated = await confirmPhoneVerification(verifyPhoneOtp, accessToken);
+                setProfile(updated);
+                setVerifyPhoneOpen(false);
+                setVerifyPhoneSent(false);
+                setVerifyPhoneOtp("");
+                toast({ description: "Phone number verified." });
+            }
+        } catch (error) {
+            setVerifyPhoneMessage(error instanceof Error ? error.message : "Phone verification failed.");
+        } finally {
+            setVerifyPhoneBusy(false);
+        }
     }
 
     function handleImageSelect(e: React.ChangeEvent<HTMLInputElement>) {
@@ -586,9 +619,20 @@ export default function AccountClient() {
                     </div>
                     <div className="px-5 py-4 flex items-center gap-3">
                         <Phone size={16} className="text-muted-foreground shrink-0" />
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                             <p className="text-xs text-muted-foreground">Phone number</p>
                             <p className="text-sm font-medium text-foreground">{profile.phone || "–"}</p>
+                            {profile.phone && <p className="text-xs text-muted-foreground">{profile.is_phone_verified ? "Verified" : "Not verified"}</p>}
+                            {profile.phone && !profile.is_phone_verified && !verifyPhoneOpen && <button type="button" onClick={() => setVerifyPhoneOpen(true)} className="mt-2 text-sm text-primary">Verify phone</button>}
+                            {verifyPhoneOpen && <div className="mt-3 max-w-sm space-y-2">
+                                <label htmlFor="verify-phone-input" className="block text-xs font-medium">{verifyPhoneSent ? "SMS verification code" : "Current password"}</label>
+                                <input id="verify-phone-input" type={verifyPhoneSent ? "text" : "password"} inputMode={verifyPhoneSent ? "numeric" : undefined} autoComplete={verifyPhoneSent ? "one-time-code" : "current-password"} value={verifyPhoneSent ? verifyPhoneOtp : verifyPhonePassword} onChange={(event) => verifyPhoneSent ? setVerifyPhoneOtp(event.target.value.replace(/\D/g, "").slice(0, 6)) : setVerifyPhonePassword(event.target.value)} className="w-full h-10 text-sm px-3 rounded-lg border border-border bg-background" />
+                                {verifyPhoneMessage && <p role="status" className="text-xs text-muted-foreground">{verifyPhoneMessage}</p>}
+                                <div className="flex gap-3">
+                                    <button type="button" disabled={verifyPhoneBusy || (verifyPhoneSent ? verifyPhoneOtp.length !== 6 : !verifyPhonePassword)} onClick={handlePhoneVerification} className="text-sm font-medium text-primary disabled:opacity-50">{verifyPhoneBusy ? "Please wait..." : verifyPhoneSent ? "Confirm code" : "Send code"}</button>
+                                    <button type="button" disabled={verifyPhoneBusy} onClick={() => { setVerifyPhoneOpen(false); setVerifyPhoneSent(false); setVerifyPhonePassword(""); setVerifyPhoneOtp(""); setVerifyPhoneMessage(null); }} className="text-sm text-muted-foreground">Cancel</button>
+                                </div>
+                            </div>}
                         </div>
                     </div>
                     <div className="px-5 py-4 flex items-center gap-3">
