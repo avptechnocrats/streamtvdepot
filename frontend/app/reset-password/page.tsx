@@ -1,11 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
 import { unifiedResetPassword } from "@/lib/api";
+import { useAdminAuth } from "@/hooks/use-admin-auth";
 
 export default function ResetPasswordPage() {
+    const { logout } = useAdminAuth();
     const [token, setToken] = useState("");
     const [hasTokenFromLink, setHasTokenFromLink] = useState(false);
     const [isInvitation, setIsInvitation] = useState(false);
@@ -15,6 +17,7 @@ export default function ResetPasswordPage() {
     const [loading, setLoading] = useState(false);
     const [success, setSuccess] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
+    const readLink = useRef(false);
 
     const canSubmit = useMemo(
         () => token.trim().length > 0 && newPassword.length >= 8 && confirmPassword.length >= 8,
@@ -22,12 +25,18 @@ export default function ResetPasswordPage() {
     );
 
     useEffect(() => {
-        if (typeof window === "undefined") return;
+        if (typeof window === "undefined" || readLink.current) return;
+        readLink.current = true;
         const params = new URLSearchParams(window.location.search);
         const linkedToken = params.get("token") || "";
         setToken(linkedToken);
         setHasTokenFromLink(Boolean(linkedToken));
         setIsInvitation(params.get("intent") === "invite");
+        if (linkedToken) {
+            const url = new URL(window.location.href);
+            url.searchParams.delete("token");
+            window.history.replaceState(window.history.state, "", url);
+        }
     }, []);
 
     const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -47,6 +56,7 @@ export default function ResetPasswordPage() {
         setLoading(true);
         try {
             await unifiedResetPassword({ token: token.trim(), new_password: newPassword });
+            logout();
 
             setSuccess(
                 isInvitation

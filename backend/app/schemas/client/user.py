@@ -93,6 +93,7 @@ class EndUserOut(BaseModel):
     email: str
     full_name: str
     phone: str | None
+    is_phone_verified: bool = False
     avatar_asset_id: uuid.UUID | None
     avatar_url: str | None
     country: str | None

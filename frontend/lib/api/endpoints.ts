@@ -21,7 +21,6 @@ export const ENDPOINTS = {
         },
         clientAdmin: {
             login: "/auth/admin/login",
-            signup: "/auth/admin/signup",
             refresh: "/auth/admin/refresh",
             forgotPassword: "/auth/admin/forgot-password",
             resetPassword: "/auth/admin/reset-password",

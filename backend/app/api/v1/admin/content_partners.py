@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_current_client_admin, require_permissions
-from app.core.security import hash_password
+from app.core.security import admin_password_reset_url, hash_password
 from app.core.system_mail import send_system_email
 from app.models.auth.password_reset import PasswordResetToken, ResetUserType
 from app.models.client.content import ContentPartner, Episode, MediaAsset, MediaAssetRendition, Video
@@ -101,10 +101,13 @@ async def create_content_partner(
     )
     db.add(account)
     await db.flush()
-    invitation = PasswordResetToken.make(ResetUserType.CLIENT_ADMIN, account.id)
+    invitation = PasswordResetToken.make(ResetUserType.CLIENT_ADMIN, account.id, account.hashed_password)
     db.add(invitation)
     await db.flush()
-    setup_url = f"{settings.FRONTEND_PUBLIC_URL.rstrip('/')}/reset-password?token={invitation.token}&intent=invite"
+    try:
+        setup_url = f"{admin_password_reset_url(invitation.token)}&intent=invite"
+    except ValueError:
+        raise HTTPException(status_code=503, detail="Invitation URL is not configured securely.")
     sent = await send_system_email(
         db, event_key="client_admin_team_invitation", to_email=account.email, to_name=account.full_name,
         subject="Set up your content partner account",

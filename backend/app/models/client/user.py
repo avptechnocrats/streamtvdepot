@@ -1,7 +1,7 @@
 import enum
 import uuid
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Integer, String, Table, Column, UniqueConstraint, func
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Index, Integer, String, Table, Column, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -86,6 +86,15 @@ class EndUser(Base, UUIDMixin, TimestampMixin):
     """End users of a client's platform."""
 
     __tablename__ = "end_users"
+    __table_args__ = (
+        Index(
+            "uq_end_users_verified_phone_per_client",
+            "client_id",
+            text("regexp_replace(phone, '[^0-9]', '', 'g')"),
+            unique=True,
+            postgresql_where=text("is_phone_verified IS TRUE"),
+        ),
+    )
 
     client_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("clients.id", ondelete="CASCADE"), nullable=False, index=True
@@ -94,6 +103,7 @@ class EndUser(Base, UUIDMixin, TimestampMixin):
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     full_name: Mapped[str] = mapped_column(String(255), nullable=False)
     phone: Mapped[str | None] = mapped_column(String(50))
+    is_phone_verified: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     avatar_asset_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("media_assets.id", ondelete="SET NULL"), nullable=True
     )

@@ -54,7 +54,7 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
             const raw = localStorage.getItem(ADMIN_SESSION_KEY);
             if (raw) {
                 const s: AdminSession = JSON.parse(raw);
-                if (isSessionValid(s)) {
+                if (isSessionValid(s) && localStorage.getItem("sv_access_token") && localStorage.getItem("sv_refresh_token")) {
                     setSession(s);
                 } else {
                     // Expired — clean up
@@ -82,6 +82,7 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
         setSession(null);
         localStorage.removeItem(ADMIN_SESSION_KEY);
         localStorage.removeItem("sv_role");
+        localStorage.removeItem("std_role");
         clearTokens();
     }, []);
 

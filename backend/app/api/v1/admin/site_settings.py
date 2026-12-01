@@ -1,5 +1,6 @@
 import uuid
 import asyncio
+import re
 import smtplib
 from typing import Any
 
@@ -25,6 +26,7 @@ from app.schemas.client.site_settings import (
     SiteSettingsOut,
     GeneralSettingsOut,
     EmailSettingsOut,
+    SmsSettingsOut,
     GoogleOAuthSettingsOut,
     SocialAuthSettingsOut,
     SmtpTestRequest,
@@ -136,6 +138,7 @@ def _build_response(cfg: dict, client_name: str | None = None) -> SiteSettingsOu
 
     # Extract social auth settings
     google_oauth_cfg = cfg.get("social_auth", {}).get("google", {}) if cfg.get("social_auth") else {}
+    sms_cfg = cfg.get("sms") or {}
 
     return SiteSettingsOut(
         general=GeneralSettingsOut(
@@ -165,6 +168,12 @@ def _build_response(cfg: dict, client_name: str | None = None) -> SiteSettingsOu
             mail_port=cfg.get("mail_port"),
             mail_login=cfg.get("mail_login"),
             mail_password_set=bool(cfg.get("mail_password_encrypted") or cfg.get("mail_password")),
+        ),
+        sms=SmsSettingsOut(
+            enabled=sms_cfg.get("enabled", False),
+            account_sid=sms_cfg.get("account_sid"),
+            auth_token_set=bool(sms_cfg.get("auth_token_encrypted")),
+            verify_service_sid=sms_cfg.get("verify_service_sid"),
         ),
         social_auth=SocialAuthSettingsOut(
             google=GoogleOAuthSettingsOut(
@@ -276,6 +285,20 @@ async def save_site_settings(
             cfg.pop("mail_password", None)
         elif cfg.get("mail_password"):
             cfg["mail_password_encrypted"] = encrypt_secret(cfg.pop("mail_password"))
+
+    if payload.sms is not None:
+        sms = dict(cfg.get("sms") or {})
+        account_sid = (payload.sms.account_sid or "").strip()
+        verify_service_sid = (payload.sms.verify_service_sid or "").strip()
+        token = (payload.sms.auth_token or "").strip()
+        if payload.sms.enabled and not (account_sid and verify_service_sid and (token or sms.get("auth_token_encrypted"))):
+            raise HTTPException(status_code=422, detail="Twilio Account SID, Auth Token, and Verify Service SID are required.")
+        if payload.sms.enabled and (not re.fullmatch(r"AC[0-9a-fA-F]{32}", account_sid) or not re.fullmatch(r"VA[0-9a-fA-F]{32}", verify_service_sid)):
+            raise HTTPException(status_code=422, detail="Enter valid Twilio Account and Verify Service SIDs.")
+        sms.update({"enabled": payload.sms.enabled, "account_sid": account_sid, "verify_service_sid": verify_service_sid})
+        if token:
+            sms["auth_token_encrypted"] = encrypt_secret(token)
+        cfg["sms"] = sms
 
     if payload.social_auth is not None:
         s = payload.social_auth

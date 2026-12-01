@@ -1,6 +1,7 @@
 from functools import lru_cache
 from typing import Dict, List, Literal
 
+from pydantic import Field
 from pydantic_settings import BaseSettings
 
 
@@ -37,6 +38,7 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 180
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
     END_USER_REFRESH_TOKEN_EXPIRE_DAYS: int = 30
+    LOGIN_2FA_TENANT_SEND_LIMIT_PER_HOUR: int = Field(default=1000, ge=1)
     EMAIL_VERIFICATION_TOKEN_EXPIRE_HOURS: int = 48
 
     # When True, end users must verify their email before they can log in.

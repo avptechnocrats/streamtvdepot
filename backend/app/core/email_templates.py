@@ -1,5 +1,7 @@
 """Professional HTML email templates with logo support."""
 
+from html import escape
+
 
 def generate_professional_email_html(
     subject: str,
@@ -7,6 +9,8 @@ def generate_professional_email_html(
     logo_url: str | None = None,
     company_name: str | None = None,
     footer_text: str | None = None,
+    action_url: str | None = None,
+    action_label: str = "Continue",
 ) -> str:
     """Generate a professional HTML email template with optional logo.
     
@@ -24,6 +28,7 @@ def generate_professional_email_html(
     body_html = body_text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\n", "<br />")
     
     company_display = company_name or "StreamTVDepot"
+    action_html = f'<p><a href="{escape(action_url, quote=True)}">{escape(action_label)}</a></p>' if action_url else ""
     
     return f"""<!DOCTYPE html>
 <html>
@@ -157,6 +162,7 @@ def generate_professional_email_html(
         
         <div class="content">
             <p>{body_html}</p>
+            {action_html}
         </div>
         
         <div class="divider"></div>

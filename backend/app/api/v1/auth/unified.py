@@ -19,7 +19,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.security import create_access_token, create_refresh_token, verify_password, hash_password
+from app.core.email_templates import generate_professional_email_html
+from app.core.security import create_access_token, create_refresh_token, verify_password, hash_password, password_session_version, admin_password_reset_url, allow_password_reset_request
 from app.core.system_mail import send_system_email
 from app.models.auth.password_reset import PasswordResetToken, ResetUserType
 from app.models.client.user import ClientAdminUser
@@ -62,7 +63,7 @@ async def unified_login(payload: LoginRequest, db: AsyncSession = Depends(get_db
                 detail="Account disabled.",
             )
         if verify_password(payload.password, superadmin.hashed_password):
-            token_data = {"role": "superadmin", "full_name": superadmin.full_name or ""}
+            token_data = {"role": "superadmin", "full_name": superadmin.full_name or "", "session_version": password_session_version(superadmin.hashed_password)}
             return TokenResponse(
                 access_token=create_access_token(str(superadmin.id), token_data),
                 refresh_token=create_refresh_token(str(superadmin.id), token_data),
@@ -115,6 +116,7 @@ async def unified_login(payload: LoginRequest, db: AsyncSession = Depends(get_db
         "client_id": str(client_admin.client_id),
         "client_slug": client.slug if client else "",
         "full_name": client_admin.full_name or "",
+        "session_version": password_session_version(client_admin.hashed_password),
     }
     return TokenResponse(
         access_token=create_access_token(str(client_admin.id), token_data),
@@ -132,68 +134,66 @@ async def unified_forgot_password(
     payload: ForgotPasswordRequest,
     db: AsyncSession = Depends(get_db),
 ):
+    generic = ForgotPasswordResponse(message="If that email exists, a reset link has been sent.", reset_token="")
+    if not await allow_password_reset_request(str(payload.email)):
+        return generic
     # 1) Resolve superadmin first by email
     sa_result = await db.execute(select(AdminUser).where(AdminUser.email == payload.email))
     superadmin = sa_result.scalar_one_or_none()
 
     if superadmin and superadmin.is_active:
-        reset = PasswordResetToken.make(ResetUserType.SUPERADMIN, superadmin.id)
+        reset = PasswordResetToken.make(ResetUserType.SUPERADMIN, superadmin.id, superadmin.hashed_password)
         db.add(reset)
         await db.flush()
 
+        try:
+            reset_url = admin_password_reset_url(reset.token)
+        except ValueError:
+            return generic
+        body_text = f"Hi {superadmin.full_name},\n\nReset your password: {reset_url}\n\nIf you did not request this, please ignore this email."
         await send_system_email(
             db,
             event_key="superadmin_forgot_password",
             to_email=superadmin.email,
             to_name=superadmin.full_name,
             subject="StreamTVDepot password reset",
-            body_text=(
-                f"Hi {superadmin.full_name},\\n\\n"
-                "We received a password reset request for your StreamTVDepot account.\\n"
-                f"Reset token: {reset.token}\\n\\n"
-                "If you did not request this, please ignore this email."
-            ),
+            body_text=body_text,
+            body_html=generate_professional_email_html(subject="StreamTVDepot password reset", body_text=body_text, action_url=reset_url, action_label="Reset password"),
         )
 
-        return ForgotPasswordResponse(
-            message="Password reset token generated. Deliver via email in production.",
-            reset_token=reset.token,
-        )
+        return generic
 
     # 2) Resolve client-admin by email
-    ca_result = await db.execute(select(ClientAdminUser).where(ClientAdminUser.email == payload.email))
-    client_admin = ca_result.scalar_one_or_none()
+    ca_result = await db.execute(select(ClientAdminUser).where(ClientAdminUser.email == payload.email).limit(2))
+    client_admins = ca_result.scalars().all()
+    client_admin = client_admins[0] if len(client_admins) == 1 else None
 
     if client_admin and client_admin.is_active:
-        reset = PasswordResetToken.make(ResetUserType.CLIENT_ADMIN, client_admin.id)
+        reset = PasswordResetToken.make(ResetUserType.CLIENT_ADMIN, client_admin.id, client_admin.hashed_password)
         db.add(reset)
         await db.flush()
 
+        try:
+            reset_url = admin_password_reset_url(reset.token)
+        except ValueError:
+            return generic
+        body_text = f"Hi {client_admin.full_name},\n\nReset your password: {reset_url}\n\nIf you did not request this, please ignore this email."
         await send_system_email(
             db,
             event_key="client_admin_forgot_password",
             to_email=client_admin.email,
             to_name=client_admin.full_name,
             subject="StreamTVDepot password reset",
-            body_text=(
-                f"Hi {client_admin.full_name},\\n\\n"
-                "We received a password reset request for your StreamTVDepot client-admin account.\\n"
-                f"Reset token: {reset.token}\\n\\n"
-                "If you did not request this, please ignore this email."
-            ),
+            body_text=body_text,
+            body_html=generate_professional_email_html(subject="StreamTVDepot password reset", body_text=body_text, action_url=reset_url, action_label="Reset password"),
             client_id=client_admin.client_id,
+            use_tenant_smtp=False,
         )
 
-        return ForgotPasswordResponse(
-            message="Password reset token generated. Deliver via email in production.",
-            reset_token=reset.token,
-        )
+        return generic
 
     # 3) Enumeration-safe response
-    return ForgotPasswordResponse(
-        message="If that email exists, a reset link has been sent.",
-        reset_token="",
-    )
+    return generic
 
 
 @router.post(
@@ -206,7 +206,7 @@ async def unified_reset_password(
     db: AsyncSession = Depends(get_db),
 ):
     reset_result = await db.execute(
-        select(PasswordResetToken).where(PasswordResetToken.token == payload.token)
+        select(PasswordResetToken).where(PasswordResetToken.token == payload.token).with_for_update()
     )
     reset = reset_result.scalar_one_or_none()
 
@@ -214,16 +214,18 @@ async def unified_reset_password(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired token")
 
     if reset.user_type == ResetUserType.SUPERADMIN:
-        user_result = await db.execute(select(AdminUser).where(AdminUser.id == reset.user_id))
+        user_result = await db.execute(select(AdminUser).where(AdminUser.id == reset.user_id).with_for_update())
         user = user_result.scalar_one_or_none()
     elif reset.user_type == ResetUserType.CLIENT_ADMIN:
-        user_result = await db.execute(select(ClientAdminUser).where(ClientAdminUser.id == reset.user_id))
+        user_result = await db.execute(select(ClientAdminUser).where(ClientAdminUser.id == reset.user_id).with_for_update())
         user = user_result.scalar_one_or_none()
     else:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported reset token type")
 
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if not reset.matches_password(user.hashed_password):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired token")
 
     user.hashed_password = hash_password(payload.new_password)
     if reset.user_type == ResetUserType.CLIENT_ADMIN:

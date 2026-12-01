@@ -94,6 +94,36 @@ class ResendVerificationResponse(BaseModel):
     message: str
 
 
+class PhoneOtpRequest(BaseModel):
+    client_slug: str = Field(..., min_length=1, max_length=100)
+    phone: str = Field(..., pattern=r"^\+[1-9][0-9]{6,14}$")
+
+
+class PhoneOtpVerifyRequest(PhoneOtpRequest):
+    otp: str = Field(..., pattern=r"^[0-9]{6}$")
+
+
+class PhoneVerificationStartRequest(BaseModel):
+    password: str = Field(..., min_length=1, max_length=1024)
+
+
+class PhoneVerificationConfirmRequest(BaseModel):
+    otp: str = Field(..., pattern=r"^[0-9]{6}$")
+
+
+class LoginChallengeResponse(BaseModel):
+    challenge_id: str
+    email_required: bool = True
+    phone_required: bool = False
+    message: str
+
+
+class LoginChallengeVerifyRequest(BaseModel):
+    client_slug: str = Field(..., min_length=1, max_length=100)
+    challenge_id: str = Field(..., pattern=r"^[A-Za-z0-9_-]{43}$")
+    otp: str = Field(..., pattern=r"^[0-9]{6}$")
+
+
 class UserSignupResponse(BaseModel):
     """Tokens are omitted when the account must be verified before sign-in."""
     verification_required: bool = False
@@ -103,21 +133,6 @@ class UserSignupResponse(BaseModel):
     access_token: str | None = None
     refresh_token: str | None = None
     token_type: str = "bearer"
-
-
-class AdminSignupRequest(BaseModel):
-    """Self-registration for a client admin. Requires the client slug."""
-    client_slug: str
-    email: EmailStr
-    password: str
-    full_name: str
-
-    @field_validator("password")
-    @classmethod
-    def password_strength(cls, v: str) -> str:
-        if len(v) < 8:
-            raise ValueError("Password must be at least 8 characters")
-        return v
 
 
 class UserSignupRequest(BaseModel):

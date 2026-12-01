@@ -41,6 +41,13 @@ export interface EmailSettingsOut {
     mail_password_set: boolean;
 }
 
+export interface SmsSettingsOut {
+    enabled: boolean;
+    account_sid: string | null;
+    auth_token_set: boolean;
+    verify_service_sid: string | null;
+}
+
 export interface GoogleOAuthSettingsOut {
     enabled: boolean;
     client_id: string | null;
@@ -55,6 +62,7 @@ export interface SocialAuthSettingsOut {
 export interface SiteSettingsOut {
     general: GeneralSettingsOut;
     email: EmailSettingsOut;
+    sms: SmsSettingsOut;
     social_auth: SocialAuthSettingsOut;
     client_name: string | null;
     onboarding_completed: boolean;
@@ -104,6 +112,7 @@ export interface SocialAuthSettingsIn {
 export interface SiteSettingsIn {
     general?: GeneralSettingsIn;
     email?: EmailSettingsIn;
+    sms?: { enabled: boolean; account_sid: string; auth_token?: string; verify_service_sid: string };
     social_auth?: SocialAuthSettingsIn;
     onboarding_completed?: boolean;
 }

@@ -7,7 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.core.database import get_db
-from app.core.security import decode_token
+from app.core.security import decode_token, session_version_matches
 from app.core.subscription_guard import enforce_active_client_saas_subscription
 
 bearer_scheme = HTTPBearer()
@@ -24,14 +24,14 @@ async def get_current_superadmin(
     from app.models.superadmin.admin_user import AdminUser
 
     payload = decode_token(credentials.credentials)
-    if not payload or payload.get("role") != "superadmin":
+    if not payload or payload.get("type") != "access" or payload.get("role") != "superadmin":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
 
     result = await db.execute(
         select(AdminUser).where(AdminUser.id == uuid.UUID(payload["sub"]))
     )
     user = result.scalar_one_or_none()
-    if not user or not user.is_active:
+    if not user or not user.is_active or not session_version_matches(payload, user.hashed_password):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
     return user
 
@@ -43,14 +43,14 @@ async def get_current_client_admin(
     from app.models.client.user import ClientAdminUser
 
     payload = decode_token(credentials.credentials)
-    if not payload or payload.get("role") != "client_admin":
+    if not payload or payload.get("type") != "access" or payload.get("role") != "client_admin":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
 
     result = await db.execute(
         select(ClientAdminUser).where(ClientAdminUser.id == uuid.UUID(payload["sub"]))
     )
     user = result.scalar_one_or_none()
-    if not user or not user.is_active:
+    if not user or not user.is_active or not session_version_matches(payload, user.hashed_password) or payload.get("client_id") != str(user.client_id):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
     if not user.is_email_verified:
         raise HTTPException(
@@ -206,14 +206,14 @@ async def get_current_end_user(
     from app.models.superadmin.client import Client
 
     payload = decode_token(credentials.credentials)
-    if not payload or payload.get("role") != "end_user":
+    if not payload or payload.get("type") != "access" or payload.get("role") != "end_user":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
 
     result = await db.execute(
         select(EndUser).where(EndUser.id == uuid.UUID(payload["sub"]))
     )
     user = result.scalar_one_or_none()
-    if not user or not user.is_active:
+    if not user or not user.is_active or not session_version_matches(payload, user.hashed_password) or payload.get("client_id") != str(user.client_id):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
 
     user._client_id = uuid.UUID(payload["client_id"])
@@ -252,7 +252,7 @@ async def get_current_end_user_optional(
     from app.models.superadmin.client import Client
 
     payload = decode_token(credentials.credentials)
-    if not payload or payload.get("role") != "end_user":
+    if not payload or payload.get("type") != "access" or payload.get("role") != "end_user":
         return None
 
     try:
@@ -262,7 +262,7 @@ async def get_current_end_user_optional(
         return None
 
     user = (await db.execute(select(EndUser).where(EndUser.id == user_id))).scalar_one_or_none()
-    if not user or not user.is_active:
+    if not user or not user.is_active or not session_version_matches(payload, user.hashed_password) or client_id != user.client_id:
         return None
 
     client = (await db.execute(

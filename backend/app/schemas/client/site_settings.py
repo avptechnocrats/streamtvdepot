@@ -83,6 +83,20 @@ class EmailSettingsOut(BaseModel):
     mail_password_set: bool = False
 
 
+class SmsSettingsIn(BaseModel):
+    enabled: bool = False
+    account_sid: Optional[str] = Field(None, max_length=100)
+    auth_token: Optional[str] = Field(None, max_length=500)
+    verify_service_sid: Optional[str] = Field(None, max_length=100)
+
+
+class SmsSettingsOut(BaseModel):
+    enabled: bool = False
+    account_sid: Optional[str] = None
+    auth_token_set: bool = False
+    verify_service_sid: Optional[str] = None
+
+
 # ─── Social Auth Settings (Google OAuth2) ────────────────────────────────────
 
 class GoogleOAuthSettingsIn(BaseModel):
@@ -129,6 +143,7 @@ class SocialAuthSettingsOut(BaseModel):
 class SiteSettingsIn(BaseModel):
     general: Optional[GeneralSettingsIn] = None
     email: Optional[EmailSettingsIn] = None
+    sms: Optional[SmsSettingsIn] = None
     social_auth: Optional[SocialAuthSettingsIn] = None
     onboarding_completed: Optional[bool] = None
 
@@ -136,6 +151,7 @@ class SiteSettingsIn(BaseModel):
 class SiteSettingsOut(BaseModel):
     general: GeneralSettingsOut
     email: EmailSettingsOut
+    sms: SmsSettingsOut = SmsSettingsOut()
     social_auth: SocialAuthSettingsOut
     client_name: Optional[str] = None
     onboarding_completed: bool = True

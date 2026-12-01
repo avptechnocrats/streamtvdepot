@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { usePathname } from "next/navigation";
 import { useTheme } from "@/hooks/use-theme";
 import { useUserPrefs } from "@/hooks/use-user-prefs";
 import { fetchThemeSettings } from "@/lib/api";
@@ -16,9 +17,16 @@ import { fetchThemeSettings } from "@/lib/api";
 export function useThemeSettings() {
     const { setSiteTheme } = useTheme();
     const { setPrefs, markPrefsReady } = useUserPrefs();
+    const pathname = usePathname();
     const applied = useRef(false);
 
     useEffect(() => {
+        const isClientAdminPage = pathname === "/admin" || pathname.startsWith("/admin/") || pathname === "/setup";
+        if (!isClientAdminPage || localStorage.getItem("sv_role") !== "clientAdmin" || !localStorage.getItem("sv_access_token")) {
+            applied.current = false;
+            markPrefsReady();
+            return;
+        }
         if (applied.current) return;
         applied.current = true;
 
@@ -39,5 +47,5 @@ export function useThemeSettings() {
                 markPrefsReady();
             });
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [pathname]);
 }

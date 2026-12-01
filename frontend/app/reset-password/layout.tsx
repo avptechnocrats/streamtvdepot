@@ -1,5 +1,5 @@
-import PublicAdminAuthGuard from "@/components/admin/PublicAdminAuthGuard";
+import { AdminAuthProvider } from "@/hooks/use-admin-auth";
 
 export default function ResetPasswordLayout({ children }: { children: React.ReactNode }) {
-    return <PublicAdminAuthGuard>{children}</PublicAdminAuthGuard>;
+    return <AdminAuthProvider>{children}</AdminAuthProvider>;
 }
