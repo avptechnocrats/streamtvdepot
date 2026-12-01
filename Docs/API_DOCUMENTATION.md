@@ -51,6 +51,51 @@ GET /health
 
 ### Authentication Endpoints
 
+#### Password Recovery And Sessions
+
+Administrator and end-user recovery endpoints return a generic response and never return the reset token. Reset links are sent by email and require a securely configured frontend URL. Recovery requests are limited to three per email address per 15 minutes across all recovery endpoints; Redis must be available.
+
+Password changes and resets invalidate all access tokens, refresh tokens, and outstanding reset links for that account. The security rollout also invalidates existing sessions and legacy unsigned reset links. Users must sign in again, and administrators must resend outstanding team or content-partner invitations.
+
+#### End User Login Verification
+
+Client admins can enable Twilio Verify under **Settings > SMS Settings** using a Twilio Account SID, Auth Token, and Verify Service SID. In the Twilio Verify service settings, enable **Custom Verification Code** and configure six-digit SMS codes. The token is stored encrypted and is never returned by the settings API. Redis and the existing `DRM_FERNET_KEY` must be available to the backend.
+
+The account must be active and email-verified. Login sends one code to email and, when SMS is enabled and the account has a verified phone, sends the same code by SMS. Either delivery can be used to sign in. Password login requires the password and this code; phone login requires a unique verified phone number and this code, and is therefore single-factor authentication. Existing phone numbers are unverified until the user signs in with email and verifies ownership in their account. Changing a number clears its verified status.
+
+Password login starts a challenge instead of returning tokens:
+
+```http
+POST /api/v1/auth/user/login
+Content-Type: application/json
+
+{"client_slug":"example", "email":"user@example.com", "password":"..."}
+```
+
+Phone login starts the same type of challenge:
+
+```http
+POST /api/v1/auth/user/phone-otp/send
+Content-Type: application/json
+
+{"client_slug":"example", "phone":"+12025550123"}
+```
+
+The response contains a `challenge_id` and a generic message. Codes are limited to three requests per identifier per ten minutes and, by default, 1,000 requests per tenant per hour. Set `LOGIN_2FA_TENANT_SEND_LIMIT_PER_HOUR` to adjust the tenant limit for expected traffic and SMS costs. Verification allows five attempts per challenge and ten per identifier per ten minutes. Challenges expire after ten minutes and can be used once. At least one delivery must be accepted; SMTP and Twilio acceptance do not guarantee final delivery.
+
+Phone-login delivery is currently synchronous, so response timing can reveal whether a phone number belongs to an eligible account despite the generic message. Mitigate this before production rollout.
+
+```http
+POST /api/v1/auth/user/login/verify
+Content-Type: application/json
+
+{"client_slug":"example", "challenge_id":"...", "otp":"123456"}
+```
+
+Only successful verification returns access and refresh tokens. The old phone-only verification endpoint returns 410, and email signup verification no longer creates a mobile session. Run the phone-verification migration and deploy the backend, storefront, and updated mobile app together; older clients cannot complete this login flow. Existing sessions are not revoked by this change.
+
+Authenticated phone enrollment uses `POST /api/v1/auth/user/account/phone-verification/send` with the current `password`, followed by `POST /api/v1/auth/user/account/phone-verification/confirm` with the SMS `otp`.
+
 #### Admin Login
 ```http
 POST /api/v1/admin/login

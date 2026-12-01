@@ -221,6 +221,9 @@ apiClient.interceptors.response.use(
 /** Redirect to the login page */
 function redirectToLogin(): void {
     if (typeof window === "undefined") return;
+    localStorage.removeItem("streamtvdepot-admin-session");
+    localStorage.removeItem("sv_role");
+    localStorage.removeItem("std_role");
     window.location.href = "/login";
 }
 

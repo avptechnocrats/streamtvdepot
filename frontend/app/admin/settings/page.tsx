@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import ReactCrop, { type Crop, type PixelCrop, centerCrop, makeAspectCrop } from "react-image-crop";
 import "react-image-crop/dist/ReactCrop.css";
-import { Upload, Loader2, Check, X, Eye, EyeOff, ChevronDown, Settings, Pencil, Mail, ShieldCheck } from "lucide-react";
+import { Upload, Loader2, Check, X, Eye, EyeOff, ChevronDown, Settings, Pencil, Mail, ShieldCheck, MessageSquare } from "lucide-react";
 import {
     fetchSiteSettings,
     saveSiteSettings,
@@ -824,8 +824,47 @@ function ClientSocialAuthTab({ data, onSaved, pushToast }: { data: SiteSettingsO
     );
 }
 
+function ClientSmsTab({ data, onSaved, pushToast }: { data: SiteSettingsOut["sms"]; onSaved: (sms: SiteSettingsOut["sms"]) => void; pushToast: (msg: string, type?: ToastType) => void }) {
+    const [enabled, setEnabled] = useState(data?.enabled ?? false);
+    const [accountSid, setAccountSid] = useState(data?.account_sid ?? "");
+    const [serviceSid, setServiceSid] = useState(data?.verify_service_sid ?? "");
+    const [token, setToken] = useState("");
+    const [saving, setSaving] = useState(false);
+
+    async function save() {
+        setSaving(true);
+        try {
+            const result = await saveSiteSettings({ sms: { enabled, account_sid: accountSid.trim(), verify_service_sid: serviceSid.trim(), ...(token.trim() ? { auth_token: token.trim() } : {}) } });
+            onSaved(result.sms);
+            setToken("");
+            pushToast("SMS settings saved.");
+        } catch (error) {
+            pushToast(parseApiError(error).message || "Failed to save SMS settings.", "error");
+        } finally {
+            setSaving(false);
+        }
+    }
+
+    return (
+        <div className="space-y-6">
+            <SectionCard>
+                <SectionHeading>Twilio Verify</SectionHeading>
+                <LabeledSwitch checked={enabled} onCheckedChange={setEnabled} label="Enable phone OTP sign-in" />
+                <FormField label="Account SID"><TextInput value={accountSid} onChange={setAccountSid} placeholder="AC..." /></FormField>
+                <FormField label="Auth Token"><SecretInput value={token} onChange={setToken} isSet={data?.auth_token_set ?? false} placeholder="Twilio Auth Token" /></FormField>
+                <FormField label="Verify Service SID" hint="Enable Custom Verification Code in the Twilio Verify service settings."><TextInput value={serviceSid} onChange={setServiceSid} placeholder="VA..." /></FormField>
+            </SectionCard>
+            <div className="flex justify-end">
+                <button onClick={save} disabled={saving} className="flex items-center gap-2 px-5 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50">
+                    {saving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} Save SMS Settings
+                </button>
+            </div>
+        </div>
+    );
+}
+
 function ClientAdminSettings() {
-    const [activeTab, setActiveTab] = useState<"General" | "Email" | "Social Auth">("General");
+    const [activeTab, setActiveTab] = useState<"General" | "Email" | "SMS" | "Social Auth">("General");
     const [settings, setSettings] = useState<SiteSettingsOut | null>(null);
     const [loading, setLoading] = useState(true);
     const { toasts, push: pushToast, dismiss } = useToast();
@@ -842,6 +881,7 @@ function ClientAdminSettings() {
     const tabs = [
         { value: "General", label: "General", icon: Settings, color: "text-sky-500" },
         { value: "Email", label: "Email Settings", icon: Mail, color: "text-emerald-500" },
+        { value: "SMS", label: "SMS Settings", icon: MessageSquare, color: "text-cyan-500" },
         { value: "Social Auth", label: "Social Auth", icon: ShieldCheck, color: "text-amber-500" },
     ] as const;
 
@@ -866,6 +906,7 @@ function ClientAdminSettings() {
                     <>
                         {activeTab === "General" && <ClientGeneralTab data={settings.general} onSaved={(general) => setSettings((p) => p ? { ...p, general } : p)} pushToast={pushToast} />}
                         {activeTab === "Email" && <ClientEmailTab data={settings.email} onSaved={(email) => setSettings((p) => p ? { ...p, email } : p)} pushToast={pushToast} />}
+                        {activeTab === "SMS" && <ClientSmsTab data={settings.sms} onSaved={(sms) => setSettings((p) => p ? { ...p, sms } : p)} pushToast={pushToast} />}
                         {activeTab === "Social Auth" && <ClientSocialAuthTab data={settings.social_auth} onSaved={(social_auth) => setSettings((p) => p ? { ...p, social_auth } : p)} pushToast={pushToast} />}
                     </>
                 )}

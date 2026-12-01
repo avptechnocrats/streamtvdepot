@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useRouter } from "next/navigation";
 import { Loader2, ShieldCheck, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -11,7 +12,8 @@ import { clientAdminChangePassword, superadminChangePassword, type ChangePasswor
 import { getAdminDisplayName } from "@/lib/admin-auth";
 
 export default function SecurityPage() {
-    const { session, role } = useAdminAuth();
+    const { session, role, logout } = useAdminAuth();
+    const router = useRouter();
     const displayName = getAdminDisplayName(session);
     const { toast } = useToast();
     const [currentPassword, setCurrentPassword] = useState("");
@@ -53,11 +55,9 @@ export default function SecurityPage() {
             setCurrentPassword("");
             setNewPassword("");
             setConfirmPassword("");
-            toast({
-                title: "Password updated",
-                description: "Your admin password has been changed successfully.",
-                variant: "success",
-            });
+            logout();
+            toast({ title: "Password updated", description: "Sign in again to continue.", variant: "success" });
+            router.replace("/login");
         } catch (error) {
             const message = error instanceof Error ? error.message : "Unable to update password.";
             toast({ title: "Update failed", description: message, variant: "destructive" });

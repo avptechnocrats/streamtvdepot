@@ -9,8 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.end_user_avatar import load_avatar_asset_map, serialize_end_user, serialize_end_users
 from app.core.database import get_db
 from app.core.dependencies import get_current_client_admin, require_permissions
-from app.core.config import settings
-from app.core.security import hash_password
+from app.core.security import admin_password_reset_url, hash_password
 from app.core.system_mail import send_system_email
 from app.models.auth.password_reset import PasswordResetToken, ResetUserType
 from app.models.client.subscription import ClientSubscriptionPlan, SubscriptionStatus, UserSubscription
@@ -172,7 +171,10 @@ async def update_end_user(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
 
-    for field, value in payload.model_dump(exclude_none=True).items():
+    update_data = payload.model_dump(exclude_none=True)
+    if "phone" in update_data and update_data["phone"] != user.phone:
+        user.is_phone_verified = False
+    for field, value in update_data.items():
         setattr(user, field, value)
     await db.flush()
     await db.refresh(user)
@@ -307,13 +309,13 @@ async def create_admin_user(
     )
     db.add(user)
     await db.flush()
-    invitation = PasswordResetToken.make(ResetUserType.CLIENT_ADMIN, user.id)
+    invitation = PasswordResetToken.make(ResetUserType.CLIENT_ADMIN, user.id, user.hashed_password)
     db.add(invitation)
     await db.flush()
-    setup_url = (
-        f"{settings.FRONTEND_PUBLIC_URL.rstrip('/')}/reset-password"
-        f"?token={invitation.token}&intent=invite"
-    )
+    try:
+        setup_url = f"{admin_password_reset_url(invitation.token)}&intent=invite"
+    except ValueError:
+        raise HTTPException(status_code=503, detail="Invitation URL is not configured securely.")
     invitation_sent = await send_system_email(
         db,
         event_key="client_admin_team_invitation",
@@ -370,13 +372,13 @@ async def resend_admin_invitation(
         token.is_used = True
 
     user.is_email_verified = False
-    invitation = PasswordResetToken.make(ResetUserType.CLIENT_ADMIN, user.id)
+    invitation = PasswordResetToken.make(ResetUserType.CLIENT_ADMIN, user.id, user.hashed_password)
     db.add(invitation)
     await db.flush()
-    setup_url = (
-        f"{settings.FRONTEND_PUBLIC_URL.rstrip('/')}/reset-password"
-        f"?token={invitation.token}&intent=invite"
-    )
+    try:
+        setup_url = f"{admin_password_reset_url(invitation.token)}&intent=invite"
+    except ValueError:
+        raise HTTPException(status_code=503, detail="Invitation URL is not configured securely.")
     invitation_sent = await send_system_email(
         db,
         event_key="client_admin_team_invitation_resent",

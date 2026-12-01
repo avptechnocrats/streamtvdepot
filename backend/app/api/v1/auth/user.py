@@ -1,17 +1,24 @@
+import asyncio
 import uuid
 from datetime import datetime, timedelta, timezone
 import hashlib
+import hmac
 import ipaddress
+import json
+import logging
 import re
 import secrets
+from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 import httpx
 from pydantic import BaseModel
-from sqlalchemy import select
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy import func, select
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from redis.asyncio import Redis
+from redis.exceptions import RedisError
 
 from app.core.config import settings
 from app.core.signup_protection import (
@@ -28,7 +35,11 @@ from app.core.security import (
     create_access_token,
     create_refresh_token,
     decode_token,
+    decrypt_secret,
     hash_password,
+    password_session_version,
+    session_version_matches,
+    allow_password_reset_request,
     verify_password,
 )
 from app.core.storage import get_s3_client
@@ -42,6 +53,12 @@ from app.schemas.auth import (
     ChangePasswordRequest,
     ForgotPasswordRequest,
     ForgotPasswordResponse,
+    LoginChallengeResponse,
+    LoginChallengeVerifyRequest,
+    PhoneOtpRequest,
+    PhoneOtpVerifyRequest,
+    PhoneVerificationStartRequest,
+    PhoneVerificationConfirmRequest,
     RefreshRequest,
     ResendVerificationRequest,
     ResendVerificationResponse,
@@ -69,6 +86,166 @@ _AVATAR_EXTENSIONS_BY_TYPE = {
 _DEFAULT_COUNTRY = "US"
 _OTP_EXPIRY_MINUTES = 15
 _MAX_OTP_ATTEMPTS = 5
+logger = logging.getLogger(__name__)
+
+
+async def _phone_login_client(db: AsyncSession, slug: str) -> Client | None:
+    result = await db.execute(select(Client).where(Client.slug == slug, Client.is_active.is_(True)))
+    return result.scalar_one_or_none()
+
+
+async def _phone_login_user(db: AsyncSession, client: Client, phone: str) -> EndUser | None:
+    result = await db.execute(select(EndUser).where(
+        EndUser.client_id == client.id,
+        EndUser.is_phone_verified.is_(True),
+        func.regexp_replace(EndUser.phone, r"[^0-9]", "", "g") == phone[1:],
+    ))
+    users = result.scalars().all()
+    if len(users) != 1 or not users[0].is_active or not users[0].is_email_verified or not users[0].is_phone_verified:
+        return None
+    return users[0]
+
+
+async def _phone_available_for_user(db: AsyncSession, user: EndUser, phone: str) -> bool:
+    result = await db.execute(select(EndUser.id).where(
+        EndUser.client_id == user.client_id,
+        EndUser.id != user.id,
+        EndUser.is_phone_verified.is_(True),
+        func.regexp_replace(EndUser.phone, r"[^0-9]", "", "g") == phone[1:],
+    ).limit(1))
+    return result.scalar_one_or_none() is None
+
+
+def _twilio_settings(client: Client) -> tuple[str, str, str] | None:
+    config = (client.site_config or {}).get("sms") or {}
+    account_sid = config.get("account_sid") or ""
+    service_sid = config.get("verify_service_sid") or ""
+    token = config.get("auth_token_encrypted")
+    if not config.get("enabled") or not token or not re.fullmatch(r"AC[0-9a-fA-F]{32}", account_sid) or not re.fullmatch(r"VA[0-9a-fA-F]{32}", service_sid):
+        return None
+    try:
+        return account_sid, decrypt_secret(token), service_sid
+    except RuntimeError:
+        logger.exception("Unable to decrypt SMS credentials for tenant %s", client.id)
+        return None
+
+
+async def _phone_rate_limit(cache: Redis, key: str, limit: int, seconds: int) -> bool:
+    count = await cache.eval(
+        "local n = redis.call('INCR', KEYS[1]); if n == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end; return n",
+        1, key, seconds,
+    )
+    return int(count) <= limit
+
+
+def _login_identifier_key(client_id: uuid.UUID, identifier: str) -> str:
+    digest = hmac.new(settings.SECRET_KEY.encode(), identifier.lower().encode(), hashlib.sha256).hexdigest()
+    return f"login-2fa:{client_id}:{digest}"
+
+
+def _login_email_hash(challenge_id: str, otp: str) -> str:
+    return hmac.new(settings.SECRET_KEY.encode(), f"login-2fa:{challenge_id}:{otp}".encode(), hashlib.sha256).hexdigest()
+
+
+def _login_phone(user: EndUser) -> str | None:
+    if not user.phone:
+        return None
+    phone = re.sub(r"[\s()-]", "", user.phone.strip())
+    return phone if re.fullmatch(r"\+[1-9][0-9]{6,14}", phone) else None
+
+
+async def _start_login_challenge(db: AsyncSession, cache: Redis, client: Client, user: EndUser | None, identifier: str, *, phone_login: bool) -> LoginChallengeResponse:
+    if phone_login and not _twilio_settings(client):
+        raise HTTPException(status_code=503, detail="Phone sign-in is unavailable.")
+    key = _login_identifier_key(client.id, identifier)
+    if not await _phone_rate_limit(cache, f"{key}:send", 3, 600) or not await _phone_rate_limit(cache, f"login-2fa:{client.id}:send", settings.LOGIN_2FA_TENANT_SEND_LIMIT_PER_HOUR, 3600):
+        raise HTTPException(status_code=429, detail="Too many requests. Please try again later.")
+
+    challenge_id = secrets.token_urlsafe(32)
+    message = (
+        "If the account is eligible, a verification code will be sent. If the number is not verified, sign in with email and verify it in your account."
+        if phone_login else
+        "If the account is eligible, a verification code will be sent. If it does not arrive, try again or contact support."
+    )
+    if not user:
+        return LoginChallengeResponse(challenge_id=challenge_id, phone_required=phone_login, message=message)
+
+    account_key = _login_identifier_key(client.id, f"user:{user.id}")
+    if not await _phone_rate_limit(cache, f"{account_key}:send", 3, 600):
+        raise HTTPException(status_code=429, detail="Too many requests. Please try again later.")
+    sms_enabled = bool(((client.site_config or {}).get("sms") or {}).get("enabled"))
+    phone_required = bool(user.phone and user.is_phone_verified and sms_enabled)
+    if phone_login and not phone_required:
+        raise HTTPException(status_code=403, detail="Phone number is not verified or unavailable. Sign in with email and verify it in your account.")
+    phone = _login_phone(user) if phone_required else None
+    credentials = _twilio_settings(client) if phone_required else None
+    if phone_required and (not phone or not credentials):
+        phone = None
+        credentials = None
+
+    lock_key = None
+    lock_token = None
+    if phone and credentials:
+        digest = hmac.new(settings.SECRET_KEY.encode(), f"{credentials[0]}:{credentials[2]}:{phone}".encode(), hashlib.sha256).hexdigest()
+        lock_key = f"login-2fa:sms-lock:{digest}"
+        lock_token = secrets.token_urlsafe(24)
+        if not await cache.set(lock_key, lock_token, ex=90, nx=True):
+            raise HTTPException(status_code=429, detail="A verification request is already in progress.")
+    try:
+        return await _deliver_login_challenge(db, cache, client, user, account_key, challenge_id, message, phone, credentials, phone_required, phone_login)
+    finally:
+        if lock_key and lock_token:
+            await cache.eval("if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end; return 0", 1, lock_key, lock_token)
+
+
+async def _deliver_login_challenge(db: AsyncSession, cache: Redis, client: Client, user: EndUser, key: str, challenge_id: str, message: str, phone: str | None, credentials: tuple[str, str, str] | None, phone_required: bool, phone_login: bool) -> LoginChallengeResponse:
+    otp = f"{secrets.randbelow(1_000_000):06d}"
+    sms_sent = False
+    if phone and credentials:
+        account_sid, token, service_sid = credentials
+        try:
+            async with httpx.AsyncClient(timeout=10) as http:
+                previous = await http.post(
+                    f"https://verify.twilio.com/v2/Services/{service_sid}/Verifications/{quote(phone, safe='')}",
+                    auth=(account_sid, token), data={"Status": "canceled"},
+                )
+                if previous.status_code != 404:
+                    previous.raise_for_status()
+                response = await http.post(
+                    f"https://verify.twilio.com/v2/Services/{service_sid}/Verifications",
+                    auth=(account_sid, token), data={"To": phone, "Channel": "sms", "CustomCode": otp},
+                )
+                response.raise_for_status()
+                sms_sent = True
+        except httpx.HTTPStatusError as error:
+            logger.warning("Twilio login verification request failed for tenant %s with status %s", client.id, error.response.status_code)
+        except httpx.HTTPError as error:
+            logger.warning("Twilio login verification request failed for tenant %s: %s", client.id, type(error).__name__)
+
+    try:
+        sent = await asyncio.wait_for(send_system_email(
+            db, event_key="end_user_login_otp", to_email=user.email, to_name=user.full_name,
+            subject="Your sign-in verification code",
+            body_text=f"Your sign-in verification code is {otp}. It expires in 10 minutes. If you did not request it, ignore this email.",
+            client_id=client.id,
+        ), timeout=30)
+    except TimeoutError:
+        logger.warning("Login verification email timed out for tenant %s", client.id)
+        sent = False
+    if not sent and not sms_sent:
+        if phone_login:
+            return LoginChallengeResponse(challenge_id=challenge_id, phone_required=True, message=message)
+        raise HTTPException(status_code=503, detail="Verification is temporarily unavailable. Contact support.")
+
+    challenge = {
+        "user_id": str(user.id), "email": user.email, "phone": user.phone,
+        "phone_required": phone_required, "phone_login": phone_login, "identifier_key": key,
+        "otp_hash": _login_email_hash(challenge_id, otp),
+        "password_hash": hmac.new(settings.SECRET_KEY.encode(), user.hashed_password.encode(), hashlib.sha256).hexdigest(),
+    }
+    if not await cache.set(f"login-2fa:{client.id}:challenge:{challenge_id}", json.dumps(challenge), ex=600, nx=True):
+        raise HTTPException(status_code=503, detail="Verification is temporarily unavailable.")
+    return LoginChallengeResponse(challenge_id=challenge_id, phone_required=phone_required, message=message)
 
 
 def _valid_country_code(value: str | None) -> str | None:
@@ -356,31 +533,6 @@ async def end_user_verify_email(
     user.email_verification_otp_attempts = 0
     await db.flush()
 
-    is_native_mobile = request.headers.get("x-client-platform", "").lower() == "mobile"
-    if is_native_mobile:
-        await db.refresh(user)
-        token_data = {
-            "role": "end_user",
-            "client_id": str(client.id),
-            "country": user.country,
-            "email": user.email,
-            "full_name": user.full_name or "",
-        }
-        return VerifyEmailResponse(
-            verified=True,
-            message="Email verified successfully.",
-            access_token=create_access_token(str(user.id), token_data),
-            refresh_token=create_refresh_token(
-                str(user.id),
-                token_data,
-                expires_in_days=settings.END_USER_REFRESH_TOKEN_EXPIRE_DAYS,
-            ),
-            role="end_user",
-            email=user.email,
-            full_name=user.full_name,
-            user=serialize_end_user(user),
-        )
-
     return VerifyEmailResponse(verified=True, message="Email verified successfully. You can now sign in.")
 
 
@@ -424,12 +576,20 @@ async def end_user_resend_verification(
     return generic
 
 
-@router.post("/login", response_model=TokenResponse, summary="End user login (tenant-scoped)")
+@router.post("/login", response_model=LoginChallengeResponse, summary="Begin end user login (tenant-scoped)")
 async def end_user_login(payload: UserLoginRequest, db: AsyncSession = Depends(get_db)):
     client_result = await db.execute(select(Client).where(Client.slug == payload.client_slug))
     client = client_result.scalar_one_or_none()
     if not client or not client.is_active:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Platform not found")
+
+    identifier = str(payload.email or payload.phone)
+    try:
+        async with Redis.from_url(settings.REDIS_URL, socket_connect_timeout=2, socket_timeout=2, decode_responses=True) as cache:
+            if not await _phone_rate_limit(cache, f"{_login_identifier_key(client.id, identifier)}:password", 10, 600):
+                raise HTTPException(status_code=429, detail="Too many attempts. Please try again later.")
+    except (RedisError, OSError):
+        raise HTTPException(status_code=503, detail="Verification is temporarily unavailable.")
 
     if payload.email:
         result = await db.execute(
@@ -460,6 +620,14 @@ async def end_user_login(payload: UserLoginRequest, db: AsyncSession = Depends(g
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account disabled")
 
+    try:
+        async with Redis.from_url(settings.REDIS_URL, socket_connect_timeout=2, socket_timeout=2, decode_responses=True) as cache:
+            return await _start_login_challenge(db, cache, client, user, identifier, phone_login=bool(payload.phone))
+    except (RedisError, OSError):
+        raise HTTPException(status_code=503, detail="Verification is temporarily unavailable.")
+
+
+async def _end_user_tokens(db: AsyncSession, client: Client, user: EndUser) -> TokenResponse:
     subscriptions = await db.execute(
         select(UserSubscription).where(
             UserSubscription.client_id == client.id,
@@ -474,7 +642,7 @@ async def end_user_login(payload: UserLoginRequest, db: AsyncSession = Depends(g
     user_subscriptions = list(subscriptions.scalars())
     requires_subscription = _requires_subscription_redirect(user_subscriptions)
 
-    token_data = {"role": "end_user", "client_id": str(client.id), "country": user.country, "email": user.email, "full_name": user.full_name or ""}
+    token_data = {"role": "end_user", "client_id": str(client.id), "country": user.country, "email": user.email, "full_name": user.full_name or "", "session_version": password_session_version(user.hashed_password)}
     return TokenResponse(
         access_token=create_access_token(str(user.id), token_data),
         refresh_token=create_refresh_token(
@@ -484,6 +652,195 @@ async def end_user_login(payload: UserLoginRequest, db: AsyncSession = Depends(g
         ),
         requires_subscription=requires_subscription,
     )
+
+
+@router.post("/phone-otp/send", response_model=LoginChallengeResponse)
+async def send_phone_login_otp(payload: PhoneOtpRequest, db: AsyncSession = Depends(get_db)):
+    client = await _phone_login_client(db, payload.client_slug)
+    if not client:
+        return LoginChallengeResponse(challenge_id=secrets.token_urlsafe(32), phone_required=True, message="If the account is eligible, a verification code will be sent. If the number is not verified, sign in with email and verify it in your account.")
+    if not _twilio_settings(client):
+        raise HTTPException(status_code=503, detail="Phone sign-in is unavailable.")
+    try:
+        async with Redis.from_url(settings.REDIS_URL, socket_connect_timeout=2, socket_timeout=2, decode_responses=True) as cache:
+            lookup_key = _login_identifier_key(client.id, payload.phone)
+            if not await _phone_rate_limit(cache, f"{lookup_key}:lookup", 10, 600) or not await _phone_rate_limit(cache, f"login-2fa:{client.id}:lookup", settings.LOGIN_2FA_TENANT_SEND_LIMIT_PER_HOUR * 2, 3600):
+                raise HTTPException(status_code=429, detail="Too many requests. Please try again later.")
+            user = await _phone_login_user(db, client, payload.phone)
+            return await _start_login_challenge(db, cache, client, user, payload.phone, phone_login=True)
+    except (RedisError, OSError):
+        raise HTTPException(status_code=503, detail="Phone sign-in is temporarily unavailable.")
+
+
+@router.post("/phone-otp/verify", status_code=410)
+async def verify_phone_login_otp(payload: PhoneOtpVerifyRequest, db: AsyncSession = Depends(get_db)):
+    raise HTTPException(status_code=410, detail="Start sign-in again to verify all required codes.")
+
+
+@router.post("/account/phone-verification/send", response_model=ResendVerificationResponse)
+async def send_phone_verification(
+    payload: PhoneVerificationStartRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: EndUser = Depends(get_current_end_user),
+):
+    phone = _login_phone(current_user)
+    if not phone:
+        raise HTTPException(status_code=422, detail="Save a phone number with its country code first.")
+    if current_user.is_phone_verified:
+        return ResendVerificationResponse(message="Phone number is already verified.")
+    client_result = await db.execute(select(Client).where(Client.id == current_user.client_id, Client.is_active.is_(True)))
+    client = client_result.scalar_one_or_none()
+    credentials = _twilio_settings(client) if client else None
+    if not credentials:
+        raise HTTPException(status_code=503, detail="Phone verification is unavailable.")
+    key = f"phone-enrollment:{current_user.client_id}:{current_user.id}"
+    try:
+        async with Redis.from_url(settings.REDIS_URL, socket_connect_timeout=2, socket_timeout=2, decode_responses=True) as cache:
+            if not await _phone_rate_limit(cache, f"{key}:password", 10, 600):
+                raise HTTPException(status_code=429, detail="Too many attempts. Please try again later.")
+            if not verify_password(payload.password, current_user.hashed_password):
+                raise HTTPException(status_code=400, detail="Incorrect password.")
+            if not await _phone_available_for_user(db, current_user, phone):
+                raise HTTPException(status_code=409, detail="This phone number is already associated with another account. Contact support.")
+            if not await _phone_rate_limit(cache, f"{key}:send", 3, 600) or not await _phone_rate_limit(cache, f"login-2fa:{client.id}:send", settings.LOGIN_2FA_TENANT_SEND_LIMIT_PER_HOUR, 3600):
+                raise HTTPException(status_code=429, detail="Too many requests. Please try again later.")
+            account_sid, token, service_sid = credentials
+            try:
+                async with httpx.AsyncClient(timeout=10) as http:
+                    response = await http.post(
+                        f"https://verify.twilio.com/v2/Services/{service_sid}/Verifications",
+                        auth=(account_sid, token), data={"To": phone, "Channel": "sms"},
+                    )
+                    response.raise_for_status()
+            except httpx.HTTPStatusError as error:
+                logger.warning("Twilio phone enrollment failed for tenant %s with status %s", client.id, error.response.status_code)
+                raise HTTPException(status_code=503, detail="Could not send the verification code. Please try again.")
+            except httpx.HTTPError as error:
+                logger.warning("Twilio phone enrollment failed for tenant %s: %s", client.id, type(error).__name__)
+                raise HTTPException(status_code=503, detail="Could not send the verification code. Please try again.")
+            pending = {"phone": phone, "account_sid": account_sid, "service_sid": service_sid,
+                       "password_hash": hmac.new(settings.SECRET_KEY.encode(), current_user.hashed_password.encode(), hashlib.sha256).hexdigest()}
+            await cache.set(f"{key}:pending", json.dumps(pending), ex=600)
+    except (RedisError, OSError):
+        raise HTTPException(status_code=503, detail="Phone verification is temporarily unavailable.")
+    return ResendVerificationResponse(message="A verification code has been sent to your phone.")
+
+
+@router.post("/account/phone-verification/confirm", response_model=EndUserOut)
+async def confirm_phone_verification(
+    payload: PhoneVerificationConfirmRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: EndUser = Depends(get_current_end_user),
+):
+    invalid = HTTPException(status_code=400, detail="Invalid or expired verification code.")
+    key = f"phone-enrollment:{current_user.client_id}:{current_user.id}"
+    try:
+        async with Redis.from_url(settings.REDIS_URL, socket_connect_timeout=2, socket_timeout=2, decode_responses=True) as cache:
+            raw = await cache.get(f"{key}:pending")
+            if not raw:
+                raise invalid
+            if not await _phone_rate_limit(cache, f"{key}:verify", 5, 600):
+                raise HTTPException(status_code=429, detail="Too many attempts. Please try again later.")
+            pending = json.loads(raw)
+            client_result = await db.execute(select(Client).where(Client.id == current_user.client_id, Client.is_active.is_(True)))
+            client = client_result.scalar_one_or_none()
+            credentials = _twilio_settings(client) if client else None
+            if not credentials or credentials[0] != pending["account_sid"] or credentials[2] != pending["service_sid"]:
+                raise invalid
+            account_sid, token, service_sid = credentials
+            try:
+                async with httpx.AsyncClient(timeout=10) as http:
+                    response = await http.post(
+                        f"https://verify.twilio.com/v2/Services/{service_sid}/VerificationCheck",
+                        auth=(account_sid, token), data={"To": pending["phone"], "Code": payload.otp},
+                    )
+                if response.status_code == 429:
+                    raise HTTPException(status_code=429, detail="Too many attempts. Please try again later.")
+                if response.status_code in (401, 403) or response.status_code >= 500:
+                    raise HTTPException(status_code=503, detail="Phone verification is temporarily unavailable.")
+                if not response.is_success or response.json().get("status") != "approved":
+                    raise invalid
+            except (httpx.HTTPError, ValueError):
+                raise HTTPException(status_code=503, detail="Phone verification is temporarily unavailable.")
+            locked_client = await db.execute(select(Client).where(Client.id == current_user.client_id).with_for_update().execution_options(populate_existing=True))
+            client = locked_client.scalar_one_or_none()
+            credentials = _twilio_settings(client) if client and client.is_active else None
+            if not credentials or credentials[0] != pending["account_sid"] or credentials[2] != pending["service_sid"]:
+                raise invalid
+            result = await db.execute(select(EndUser).where(
+                EndUser.id == current_user.id, EndUser.client_id == current_user.client_id,
+            ).with_for_update().execution_options(populate_existing=True))
+            user = result.scalar_one_or_none()
+            if not user or not user.is_active or not user.is_email_verified or _login_phone(user) != pending["phone"]:
+                raise invalid
+            password_hash = hmac.new(settings.SECRET_KEY.encode(), user.hashed_password.encode(), hashlib.sha256).hexdigest()
+            if not secrets.compare_digest(password_hash, pending["password_hash"]) or not await _phone_available_for_user(db, user, pending["phone"]):
+                raise invalid
+            if await cache.getdel(f"{key}:pending") != raw:
+                raise invalid
+            user.is_phone_verified = True
+            try:
+                await db.flush()
+            except IntegrityError:
+                raise HTTPException(status_code=409, detail="This phone number is already verified for another account.")
+            asset_map = await load_avatar_asset_map(db, client_id=user.client_id, users=[user])
+            return serialize_end_user(user, asset_map)
+    except (RedisError, OSError):
+        raise HTTPException(status_code=503, detail="Phone verification is temporarily unavailable.")
+
+
+@router.post("/login/verify", response_model=TokenResponse)
+async def verify_login_challenge(payload: LoginChallengeVerifyRequest, db: AsyncSession = Depends(get_db)):
+    invalid = HTTPException(status_code=400, detail="Invalid or expired verification code.")
+    client = await _phone_login_client(db, payload.client_slug)
+    if not client:
+        raise invalid
+    cache_key = f"login-2fa:{client.id}:challenge:{payload.challenge_id}"
+    try:
+        async with Redis.from_url(settings.REDIS_URL, socket_connect_timeout=2, socket_timeout=2, decode_responses=True) as cache:
+            raw = await cache.get(cache_key)
+            if not raw:
+                raise invalid
+            if not await _phone_rate_limit(cache, f"{cache_key}:attempts", 5, 600):
+                raise HTTPException(status_code=429, detail="Too many attempts. Please try again later.")
+            challenge = json.loads(raw)
+            if not await _phone_rate_limit(cache, f"{challenge['identifier_key']}:verify", 10, 600):
+                raise HTTPException(status_code=429, detail="Too many attempts. Please try again later.")
+            if not secrets.compare_digest(challenge.get("otp_hash", ""), _login_email_hash(payload.challenge_id, payload.otp)):
+                raise invalid
+            result = await db.execute(select(EndUser).where(EndUser.client_id == client.id, EndUser.id == uuid.UUID(challenge["user_id"])))
+            user = result.scalar_one_or_none()
+            if not user or not user.is_active or not user.is_email_verified or user.email != challenge["email"] or user.phone != challenge["phone"]:
+                raise invalid
+            password_hash = hmac.new(settings.SECRET_KEY.encode(), user.hashed_password.encode(), hashlib.sha256).hexdigest()
+            sms_enabled = bool(((client.site_config or {}).get("sms") or {}).get("enabled"))
+            if not secrets.compare_digest(challenge["password_hash"], password_hash) or bool(user.phone and user.is_phone_verified and sms_enabled) != challenge["phone_required"]:
+                raise invalid
+            if await cache.getdel(cache_key) != raw:
+                raise invalid
+            locked_client = await db.execute(
+                select(Client).where(Client.id == client.id).with_for_update().execution_options(populate_existing=True)
+            )
+            client = locked_client.scalar_one_or_none()
+            if not client:
+                raise invalid
+            locked_user = await db.execute(
+                select(EndUser).where(EndUser.client_id == client.id, EndUser.id == uuid.UUID(challenge["user_id"]))
+                .with_for_update().execution_options(populate_existing=True)
+            )
+            user = locked_user.scalar_one_or_none()
+            if not user:
+                raise invalid
+            sms_enabled = bool(((client.site_config or {}).get("sms") or {}).get("enabled"))
+            if not client.is_active or not user.is_active or not user.is_email_verified or user.email != challenge["email"] or user.phone != challenge["phone"] or bool(user.phone and user.is_phone_verified and sms_enabled) != challenge["phone_required"] or not secrets.compare_digest(challenge["password_hash"], hmac.new(settings.SECRET_KEY.encode(), user.hashed_password.encode(), hashlib.sha256).hexdigest()):
+                raise invalid
+            if challenge["phone_login"]:
+                current_user = await _phone_login_user(db, client, _login_phone(user) or "")
+                if not current_user or current_user.id != user.id:
+                    raise invalid
+            return await _end_user_tokens(db, client, user)
+    except (RedisError, OSError):
+        raise HTTPException(status_code=503, detail="Phone sign-in is temporarily unavailable.")
 
 
 @router.post("/refresh", response_model=TokenResponse, summary="End user token refresh")
@@ -496,8 +853,10 @@ async def end_user_refresh(payload: RefreshRequest, db: AsyncSession = Depends(g
     user = result.scalar_one_or_none()
     if not user or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    if not session_version_matches(data, user.hashed_password) or data.get("client_id") != str(user.client_id):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired")
 
-    token_data = {"role": "end_user", "client_id": data["client_id"], "country": user.country, "email": user.email, "full_name": user.full_name or ""}
+    token_data = {"role": "end_user", "client_id": str(user.client_id), "country": user.country, "email": user.email, "full_name": user.full_name or "", "session_version": password_session_version(user.hashed_password)}
     return TokenResponse(
         access_token=create_access_token(str(user.id), token_data),
         refresh_token=create_refresh_token(
@@ -559,29 +918,44 @@ async def end_user_forgot_password(
     payload: ForgotPasswordRequest,
     db: AsyncSession = Depends(get_db),
 ):
-    q = select(EndUser).where(EndUser.email == payload.email)
-    if payload.client_slug:
-        client_result = await db.execute(select(Client).where(Client.slug == payload.client_slug))
-        client = client_result.scalar_one_or_none()
-        if client:
-            q = q.where(EndUser.client_id == client.id)
+    generic = ForgotPasswordResponse(message="If that email exists, a reset link has been sent.", reset_token="")
+    if not await allow_password_reset_request(str(payload.email)):
+        return generic
+    if not payload.client_slug:
+        return generic
+    client_result = await db.execute(select(Client).where(Client.slug == payload.client_slug, Client.is_active.is_(True)))
+    client = client_result.scalar_one_or_none()
+    if not client:
+        return generic
+    q = select(EndUser).where(EndUser.email == payload.email, EndUser.client_id == client.id)
 
     result = await db.execute(q)
     user = result.scalar_one_or_none()
 
     if not user or not user.is_active:
-        return ForgotPasswordResponse(
-            message="If that email exists, a reset link has been sent.", reset_token=""
-        )
-
-    reset = PasswordResetToken.make(ResetUserType.END_USER, user.id)
-    db.add(reset)
-    await db.flush()
-
-    client_result = await db.execute(select(Client).where(Client.id == user.client_id))
-    client = client_result.scalar_one_or_none()
+        return generic
 
     cfg = dict(client.site_config) if client and client.site_config else {}
+    candidates = [cfg.get("site_url"), f"https://{client.domain}" if client.domain else None,
+                  f"https://{client.slug}.{settings.PREVIEW_BASE_DOMAIN}" if settings.PREVIEW_BASE_DOMAIN else None]
+    base_url = None
+    for candidate in candidates:
+        if not isinstance(candidate, str):
+            continue
+        parsed = urlsplit(candidate)
+        allowed_scheme = parsed.scheme == "https" or (settings.APP_ENV == "development" and parsed.scheme == "http" and parsed.hostname in ("localhost", "127.0.0.1", "::1"))
+        if allowed_scheme and parsed.hostname and not parsed.username and not parsed.password:
+            base_url = urlunsplit((parsed.scheme, parsed.netloc, parsed.path.rstrip("/"), "", ""))
+            break
+    if not base_url:
+        logger.warning("No storefront URL configured for password reset for tenant %s", client.id)
+        return generic
+
+    reset = PasswordResetToken.make(ResetUserType.END_USER, user.id, user.hashed_password)
+    db.add(reset)
+    await db.flush()
+    reset_url = f"{base_url}/reset-password?{urlencode({'token': reset.token})}"
+
     logo_url = await get_client_logo_url(db, user.client_id)
     company_name = cfg.get("site_title") or (client.slug if client else "StreamTVDepot")
     footer_text = await get_client_footer_text(cfg)
@@ -589,7 +963,7 @@ async def end_user_forgot_password(
     body_text = (
         f"Hi {user.full_name},\n\n"
         "We received a password reset request for your account.\n"
-        f"Reset token: {reset.token}\n\n"
+        f"Reset your password: {reset_url}\n\n"
         "If you did not request this, please ignore this email."
     )
 
@@ -599,6 +973,8 @@ async def end_user_forgot_password(
         logo_url=logo_url,
         company_name=company_name,
         footer_text=footer_text,
+        action_url=reset_url,
+        action_label="Reset password",
     )
 
     await send_system_email(
@@ -612,10 +988,7 @@ async def end_user_forgot_password(
         client_id=user.client_id,
     )
 
-    return ForgotPasswordResponse(
-        message="Password reset token generated. Deliver via email in production.",
-        reset_token=reset.token,
-    )
+    return generic
 
 
 @router.post("/reset-password", status_code=status.HTTP_204_NO_CONTENT, summary="End user reset password using token")
@@ -627,16 +1000,18 @@ async def end_user_reset_password(
         select(PasswordResetToken).where(
             PasswordResetToken.token == payload.token,
             PasswordResetToken.user_type == ResetUserType.END_USER,
-        )
+        ).with_for_update()
     )
     reset = result.scalar_one_or_none()
     if not reset or not reset.is_valid:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired token")
 
-    user_result = await db.execute(select(EndUser).where(EndUser.id == reset.user_id))
+    user_result = await db.execute(select(EndUser).where(EndUser.id == reset.user_id).with_for_update())
     user = user_result.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if not reset.matches_password(user.hashed_password):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or expired token")
 
     user.hashed_password = hash_password(payload.new_password)
     reset.is_used = True
@@ -763,6 +1138,8 @@ async def update_my_profile(
 ):
     update_data = payload.model_dump(exclude_unset=True)
     update_data.pop("is_active", None)
+    if "phone" in update_data and update_data["phone"] != current_user.phone:
+        current_user.is_phone_verified = False
 
     if "avatar_asset_id" in update_data:
         avatar_asset_id = update_data.pop("avatar_asset_id")

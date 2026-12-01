@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Loader2, Mail, Shield } from "lucide-react";
+import { Loader2, Mail } from "lucide-react";
 import { unifiedForgotPassword } from "@/lib/api";
 import LoginLogo from "@/components/LoginLogo";
 
@@ -10,20 +10,17 @@ export default function ForgotPasswordPage() {
     const [email, setEmail] = useState("");
     const [loading, setLoading] = useState(false);
     const [message, setMessage] = useState<string | null>(null);
-    const [resetToken, setResetToken] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
 
     const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
         event.preventDefault();
         setError(null);
         setMessage(null);
-        setResetToken(null);
         setLoading(true);
 
         try {
             const response = await unifiedForgotPassword(email.trim());
             setMessage(response.message || "If that email exists, a reset link has been sent.");
-            if (response.reset_token) setResetToken(response.reset_token);
         } catch (err) {
             setError(err instanceof Error ? err.message : "Unable to process your request.");
         } finally {
@@ -69,15 +66,6 @@ export default function ForgotPasswordPage() {
                     {message && (
                         <div className="space-y-2 rounded-lg border border-emerald-700/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-200">
                             <p>{message}</p>
-                            {resetToken && (
-                                <div className="rounded-md border border-border bg-background/70 p-2">
-                                    <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Development reset token</p>
-                                    <p className="break-all font-mono text-xs text-foreground mt-1">{resetToken}</p>
-                                    <Link href={`/reset-password?token=${encodeURIComponent(resetToken)}`} className="mt-2 inline-flex items-center gap-1 text-xs text-primary hover:underline">
-                                        <Shield size={12} /> Open reset page with token
-                                    </Link>
-                                </div>
-                            )}
                         </div>
                     )}
 

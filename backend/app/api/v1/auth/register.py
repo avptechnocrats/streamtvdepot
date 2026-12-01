@@ -24,6 +24,7 @@ from app.core.security import (
     create_refresh_token,
     decode_token,
     hash_password,
+    password_session_version,
 )
 from app.core.subscription import ensure_trial_subscription
 from app.core.system_mail import get_platform_notification_email, send_system_email
@@ -228,7 +229,7 @@ async def verify_client_signup_email(token: str, db: AsyncSession = Depends(get_
             detail="Invalid verification token subject.",
         )
 
-    user_result = await db.execute(select(ClientAdminUser).where(ClientAdminUser.id == user_id))
+    user_result = await db.execute(select(ClientAdminUser).where(ClientAdminUser.id == user_id).with_for_update())
     user = user_result.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
@@ -246,15 +247,16 @@ async def verify_client_signup_email(token: str, db: AsyncSession = Depends(get_
             if not trial_assigned
             else "Email already verified. Continue setting up your platform."
         )
-    else:
-        user.is_email_verified = True
-        trial_assigned = await ensure_trial_subscription(user.client_id, db)
-        await db.flush()
-        message = (
-            "Email verified successfully, but no active trial plan is configured. Contact support."
-            if not trial_assigned
-            else "Email verified successfully. Continue setting up your platform."
-        )
+        return VerifyEmailResponse(verified=True, message=message, email=user.email, full_name=user.full_name)
+
+    user.is_email_verified = True
+    trial_assigned = await ensure_trial_subscription(user.client_id, db)
+    await db.flush()
+    message = (
+        "Email verified successfully, but no active trial plan is configured. Contact support."
+        if not trial_assigned
+        else "Email verified successfully. Continue setting up your platform."
+    )
 
     await db.commit()
     token_data = {
@@ -262,6 +264,7 @@ async def verify_client_signup_email(token: str, db: AsyncSession = Depends(get_
         "client_id": str(user.client_id),
         "client_slug": client.slug,
         "full_name": user.full_name or "",
+        "session_version": password_session_version(user.hashed_password),
     }
     return VerifyEmailResponse(
         verified=True,
