@@ -25,6 +25,13 @@ export interface UserTokenResponse {
     requires_subscription?: boolean;
 }
 
+export interface LoginChallenge {
+    challenge_id: string;
+    email_required: boolean;
+    phone_required: boolean;
+    message: string;
+}
+
 export interface ChangePasswordPayload {
     current_password: string;
     new_password: string;
@@ -75,8 +82,16 @@ export async function userSignup(payload: UserSignupPayload): Promise<UserSignup
     return post<UserSignupResponse>("/api/auth/signup", payload);
 }
 
-export async function userLogin(payload: UserLoginPayload): Promise<UserTokenResponse> {
-    return post<UserTokenResponse>("/api/auth/login", payload);
+export async function userLogin(payload: UserLoginPayload): Promise<LoginChallenge> {
+    return post<LoginChallenge>("/api/auth/login", payload);
+}
+
+export async function userSendPhoneOtp(phone: string): Promise<LoginChallenge> {
+    return post<LoginChallenge>("/api/auth/phone-otp-send", { phone });
+}
+
+export async function userVerifyLoginChallenge(challengeId: string, otp: string): Promise<UserTokenResponse> {
+    return post<UserTokenResponse>("/api/auth/login-verify", { challenge_id: challengeId, otp });
 }
 
 export async function userRefresh(refreshToken: string): Promise<UserTokenResponse> {
@@ -119,6 +134,7 @@ export interface UserProfile {
     email: string;
     full_name: string;
     phone: string | null;
+    is_phone_verified: boolean;
     avatar_asset_id: string | null;
     avatar_url: string | null;
     country: string | null;
@@ -183,6 +199,22 @@ export function updateMyProfile(
         method: "PATCH",
         headers: { Authorization: `Bearer ${accessToken}` },
         body: JSON.stringify(payload),
+    });
+}
+
+export function sendPhoneVerification(password: string, accessToken: string): Promise<{ message: string }> {
+    return apiFetch<{ message: string }>("/auth/user/account/phone-verification/send", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${accessToken}` },
+        body: JSON.stringify({ password }),
+    });
+}
+
+export function confirmPhoneVerification(otp: string, accessToken: string): Promise<UserProfile> {
+    return apiFetch<UserProfile>("/auth/user/account/phone-verification/confirm", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${accessToken}` },
+        body: JSON.stringify({ otp }),
     });
 }
 

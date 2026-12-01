@@ -9,10 +9,12 @@ import { userChangePassword } from "@/lib/services/user-auth";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
+import { useToast } from "@/hooks/use-toast";
 
 export default function SecurityClient() {
-    const { user, accessToken, isLoading } = useAuth();
+    const { user, accessToken, isLoading, logout } = useAuth();
     const router = useRouter();
+    const { toast } = useToast();
 
     const [currentPassword, setCurrentPassword] = useState("");
     const [newPassword, setNewPassword] = useState("");
@@ -22,7 +24,6 @@ export default function SecurityClient() {
     const [showConfirm, setShowConfirm] = useState(false);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
-    const [success, setSuccess] = useState(false);
 
     if (!isLoading && !user) {
         router.replace("/login");
@@ -48,10 +49,12 @@ export default function SecurityClient() {
                 { current_password: currentPassword, new_password: newPassword },
                 accessToken!,
             );
-            setSuccess(true);
             setCurrentPassword("");
             setNewPassword("");
             setConfirmPassword("");
+            logout();
+            toast({ description: "Password updated. Sign in again." });
+            router.replace("/login");
         } catch (err) {
             setError(err instanceof Error ? err.message : "Failed to change password.");
         } finally {
@@ -80,13 +83,6 @@ export default function SecurityClient() {
                     </div>
 
                     <form onSubmit={handleSubmit} className="p-6 space-y-5">
-                        {success && (
-                            <div className="flex items-center gap-2.5 text-sm text-emerald-600 bg-emerald-500/10 border border-emerald-500/20 rounded-lg px-4 py-3">
-                                <CheckCircle2 size={16} className="shrink-0" />
-                                Password updated successfully.
-                            </div>
-                        )}
-
                         {error && (
                             <div className="flex items-start gap-2 text-sm text-destructive bg-destructive/10 border border-destructive/20 rounded-lg px-4 py-3">
                                 <span className="mt-0.5 shrink-0">⚠</span>

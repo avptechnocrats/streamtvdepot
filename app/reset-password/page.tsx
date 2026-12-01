@@ -10,12 +10,14 @@ import { Label } from "@/components/ui/label";
 import { userResetPassword } from "@/lib/services/user-auth";
 import AuthLayout from "@/app/layout-auth";
 import { useTenantName } from "@/hooks/use-tenant-name";
+import { useAuth } from "@/hooks/use-auth";
 
 function ResetPasswordForm() {
     const router = useRouter();
+    const { logout } = useAuth();
     const tenantName = useTenantName();
     const searchParams = useSearchParams();
-    const token = searchParams.get("token") ?? "";
+    const [token] = useState(() => searchParams.get("token") ?? "");
 
     const [password, setPassword] = useState("");
     const [showPass, setShowPass] = useState(false);
@@ -24,6 +26,12 @@ function ResetPasswordForm() {
     const [done, setDone] = useState(false);
 
     useEffect(() => { document.title = `Reset Password | ${tenantName}`; }, [tenantName]);
+    useEffect(() => {
+        if (!token) return;
+        const url = new URL(window.location.href);
+        url.searchParams.delete("token");
+        window.history.replaceState(window.history.state, "", url);
+    }, [token]);
 
     async function handleSubmit(e: React.FormEvent) {
         e.preventDefault();
@@ -35,6 +43,7 @@ function ResetPasswordForm() {
         setLoading(true);
         try {
             await userResetPassword({ token, new_password: password });
+            logout();
             setDone(true);
             setTimeout(() => router.replace("/login"), 2500);
         } catch (err) {

@@ -62,6 +62,7 @@ export default function SignupForm() {
 
     const [fullName, setFullName] = useState("");
     const [email, setEmail] = useState("");
+    const [phone, setPhone] = useState("");
     const [password, setPassword] = useState("");
     const [showPass, setShowPass] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -103,9 +104,14 @@ export default function SignupForm() {
             setError("Please complete verification before signing up.");
             return;
         }
+        const normalizedPhone = phone.trim().replace(/[\s()-]/g, "");
+        if (normalizedPhone && !/^\+[1-9][0-9]{6,14}$/.test(normalizedPhone)) {
+            setError("Enter a phone number with its country code, such as +12025550123.");
+            return;
+        }
         setLoading(true);
         try {
-            const res = await userSignup({ email, password, full_name: fullName, altcha: altchaPayload, website });
+            const res = await userSignup({ email, password, full_name: fullName, altcha: altchaPayload, website, phone: normalizedPhone || undefined });
             if (res.verification_required || !res.access_token || !res.refresh_token) {
                 setPendingVerification(true);
                 setNotice(res.message);
@@ -303,6 +309,11 @@ export default function SignupForm() {
                                 onChange={(e) => setEmail(e.target.value)}
                                 className="h-12 rounded-md border-border bg-card/60 px-3.5 text-base placeholder:text-muted-foreground/65 focus-visible:border-primary"
                             />
+                        </div>
+
+                        <div className="space-y-2">
+                            <Label htmlFor="phone" className="text-sm font-medium">Phone number (optional)</Label>
+                            <Input id="phone" type="tel" autoComplete="tel" placeholder="+12025550123" disabled={loading} value={phone} onChange={(event) => setPhone(event.target.value)} className="h-12 rounded-md border-border bg-card/60 px-3.5 text-base placeholder:text-muted-foreground/65 focus-visible:border-primary" />
                         </div>
 
                         <div className="space-y-2">
