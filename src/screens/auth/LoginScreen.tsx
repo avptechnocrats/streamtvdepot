@@ -8,6 +8,7 @@ import { InputField } from "@/components/common/InputField";
 import { PrimaryButton } from "@/components/common/PrimaryButton";
 import { AuthStackParamList } from "@/navigation/types";
 import { useAuth } from "@/hooks/useAuth";
+import type { LoginChallenge } from "@/services/authService";
 import { colors } from "@/theme/colors";
 import { normalizePhone, validateEmail, validatePassword, validatePhone } from "@/utils/authValidation";
 
@@ -24,8 +25,12 @@ export function LoginScreen({ navigation }: Props) {
   const [mode, setMode] = useState<LoginMode>("email");
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
+  const [loginOtp, setLoginOtp] = useState("");
+  const [challenge, setChallenge] = useState<LoginChallenge | null>(null);
+  const [notice, setNotice] = useState("");
   const [errors, setErrors] = useState<{ identifier?: string; password?: string }>({});
-  const { loginMutation } = useAuth();
+  const { loginMutation, sendPhoneOtpMutation, verifyLoginMutation } = useAuth();
+  const pending = loginMutation.isPending || sendPhoneOtpMutation.isPending || verifyLoginMutation.isPending;
 
   const updateIdentifier = (value: string) => {
     setIdentifier(value);
@@ -41,13 +46,32 @@ export function LoginScreen({ navigation }: Props) {
     setMode(nextMode);
     setIdentifier("");
     setPassword("");
+    setLoginOtp("");
+    setChallenge(null);
+    setNotice("");
     setErrors({});
   };
 
   const onLogin = async () => {
+    if (challenge) {
+      const nextErrors = {
+        identifier: !/^\d{6}$/.test(loginOtp) ? "Enter the 6-digit verification code." : undefined,
+      };
+      if (nextErrors.identifier) {
+        setErrors(nextErrors);
+        return;
+      }
+      try {
+        await verifyLoginMutation.mutateAsync({ challengeId: challenge.challenge_id, otp: loginOtp });
+      } catch (error) {
+        const detail = isAxiosError<{ detail?: string }>(error) ? error.response?.data?.detail : undefined;
+        Alert.alert("Verification failed", typeof detail === "string" ? detail : "Please try again later.");
+      }
+      return;
+    }
     const nextErrors = {
-      identifier: mode === "email" ? validateEmail(identifier) ?? undefined : validatePhone(identifier) ?? undefined,
-      password: validatePassword(password) ?? undefined,
+      identifier: mode === "email" ? validateEmail(identifier) ?? undefined : (validatePhone(identifier) ?? (!normalizePhone(identifier).startsWith("+") ? "Include the country code, starting with +." : undefined)),
+      password: mode === "email" ? validatePassword(password) ?? undefined : undefined,
     };
 
     if (nextErrors.identifier || nextErrors.password) {
@@ -55,17 +79,22 @@ export function LoginScreen({ navigation }: Props) {
       return;
     }
 
-    if (mode === "phone") {
-      Alert.alert("Coming soon", "Phone number sign-in will be enabled in a future API update. Please sign in with email for now.");
-      return;
-    }
-
     try {
-      await loginMutation.mutateAsync({
+      if (mode === "phone") {
+        const phone = normalizePhone(identifier);
+        const result = await sendPhoneOtpMutation.mutateAsync(phone);
+        setIdentifier(phone);
+        setNotice(result.message);
+        setChallenge(result);
+        return;
+      }
+      const result = await loginMutation.mutateAsync({
         identifier: identifier.trim(),
         password,
         mode,
       });
+      setNotice(result.message);
+      setChallenge(result);
     } catch (error) {
       const fallback = "Please verify your credentials and try again.";
       let message = fallback;
@@ -82,21 +111,34 @@ export function LoginScreen({ navigation }: Props) {
     }
   };
 
+  const onResendCode = async () => {
+    try {
+      const result = mode === "phone"
+        ? await sendPhoneOtpMutation.mutateAsync(normalizePhone(identifier))
+        : await loginMutation.mutateAsync({ identifier: identifier.trim(), password, mode });
+      setChallenge(result);
+      setLoginOtp("");
+      setNotice(result.message);
+      setErrors({});
+    } catch (error) {
+      const detail = isAxiosError<{ detail?: string }>(error) ? error.response?.data?.detail : undefined;
+      Alert.alert("Could not resend code", typeof detail === "string" ? detail : "Please try again later.");
+    }
+  };
+
   return (
     <AuthScreenShell compact onHomePress={() => navigation.getParent()?.navigate("Main", { screen: "Home" } as never)}>
       <View style={styles.content}>
         <View style={styles.segmentedControl}>
-          <Pressable onPress={() => switchMode("email")} style={[styles.segment, mode === "email" && styles.segmentActive]}>
+          <Pressable disabled={pending} onPress={() => switchMode("email")} style={[styles.segment, mode === "email" && styles.segmentActive]}>
             <Text style={[styles.segmentText, mode === "email" && styles.segmentTextActive]}>Email</Text>
           </Pressable>
-          <Pressable onPress={() => switchMode("phone")} style={[styles.segment, mode === "phone" && styles.segmentActive]}>
+          <Pressable disabled={pending} onPress={() => switchMode("phone")} style={[styles.segment, mode === "phone" && styles.segmentActive]}>
             <Text style={[styles.segmentText, mode === "phone" && styles.segmentTextActive]}>Phone</Text>
           </Pressable>
         </View>
 
-        {mode === "phone" ? <Text style={styles.modeHint}>Phone sign-in UI is ready. Backend support will be enabled in a future update.</Text> : null}
-
-        <InputField
+        {!challenge ? <InputField
           label={mode === "email" ? "Email address" : "Phone number"}
           hideLabel
           leadingIcon={mode === "email" ? "email" : "phone"}
@@ -105,11 +147,12 @@ export function LoginScreen({ navigation }: Props) {
           keyboardType={mode === "email" ? "email-address" : "phone-pad"}
           textContentType={mode === "email" ? "emailAddress" : "telephoneNumber"}
           value={identifier}
+          editable={!pending}
           onChangeText={updateIdentifier}
           placeholder={mode === "email" ? "name@example.com" : "+91 98765 43210"}
           error={errors.identifier}
-        />
-        <InputField
+        /> : null}
+        {!challenge && mode === "email" ? <InputField
           label="Password"
           hideLabel
           leadingIcon="password"
@@ -121,9 +164,27 @@ export function LoginScreen({ navigation }: Props) {
           onChangeText={updatePassword}
           placeholder="Enter your password"
           error={errors.password}
-        />
+        /> : null}
+        {challenge ? <InputField
+          label="Verification code"
+          hideLabel
+          keyboardType="number-pad"
+          textContentType="oneTimeCode"
+          value={loginOtp}
+          onChangeText={(value) => { setLoginOtp(value.replace(/\D/g, "").slice(0, 6)); setErrors((current) => ({ ...current, identifier: undefined })); }}
+          placeholder="Verification code"
+          maxLength={6}
+          error={errors.identifier}
+        /> : null}
 
-        <PrimaryButton label={loginMutation.isPending ? "Signing in..." : "Sign In"} onPress={onLogin} disabled={loginMutation.isPending} />
+        {challenge && notice ? <Text style={styles.modeHint}>{notice}</Text> : null}
+
+        <PrimaryButton label={pending ? "Please wait..." : challenge ? "Verify and sign in" : mode === "phone" ? "Send code" : "Sign In"} onPress={onLogin} disabled={pending} />
+
+        {challenge ? <>
+          <Pressable disabled={pending} onPress={onResendCode}><Text style={styles.link}>Resend code</Text></Pressable>
+          <Pressable disabled={pending} onPress={() => { setChallenge(null); setLoginOtp(""); setNotice(""); setErrors({}); }}><Text style={styles.link}>Back to sign in</Text></Pressable>
+        </> : null}
 
         <View style={styles.socialSection}>
           <View style={styles.dividerRow}>

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
 import { isAxiosError } from "axios";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { AuthScreenShell } from "@/components/common/AuthScreenShell";
@@ -9,7 +9,7 @@ import { AuthStackParamList } from "@/navigation/types";
 import { useAuth } from "@/hooks/useAuth";
 import { resendVerification } from "@/services/authService";
 import { colors } from "@/theme/colors";
-import { validateEmail, validateFullName, validatePassword } from "@/utils/authValidation";
+import { normalizePhone, validateEmail, validateFullName, validatePassword } from "@/utils/authValidation";
 
 type Props = NativeStackScreenProps<AuthStackParamList, "Signup">;
 
@@ -17,6 +17,7 @@ export function SignupScreen({ navigation }: Props) {
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [phone, setPhone] = useState("");
   const [otp, setOtp] = useState("");
   const [pendingVerification, setPendingVerification] = useState(false);
   const [verifying, setVerifying] = useState(false);
@@ -24,8 +25,8 @@ export function SignupScreen({ navigation }: Props) {
   const [notice, setNotice] = useState<string | null>(null);
   const [signupError, setSignupError] = useState<string | null>(null);
   const [otpError, setOtpError] = useState<string | undefined>();
-  const [errors, setErrors] = useState<{ fullName?: string; email?: string; password?: string }>({});
-  const { signupMutation, verifyEmailMutation, establishVerifiedSession } = useAuth();
+  const [errors, setErrors] = useState<{ fullName?: string; email?: string; password?: string; phone?: string }>({});
+  const { signupMutation, verifyEmailMutation } = useAuth();
 
   const updateField = (field: "fullName" | "email" | "password", value: string) => {
     if (field === "fullName") {
@@ -44,16 +45,17 @@ export function SignupScreen({ navigation }: Props) {
       fullName: validateFullName(fullName) ?? undefined,
       email: validateEmail(email) ?? undefined,
       password: validatePassword(password) ?? undefined,
+      phone: phone.trim() && !/^\+[1-9]\d{6,14}$/.test(normalizePhone(phone)) ? "Enter a phone number with its country code." : undefined,
     };
 
-    if (nextErrors.fullName || nextErrors.email || nextErrors.password) {
+    if (nextErrors.fullName || nextErrors.email || nextErrors.password || nextErrors.phone) {
       setErrors(nextErrors);
       return;
     }
 
     setSignupError(null);
     try {
-      const response = await signupMutation.mutateAsync({ fullName: fullName.trim(), email: email.trim(), password });
+      const response = await signupMutation.mutateAsync({ fullName: fullName.trim(), email: email.trim(), password, phone: normalizePhone(phone) || undefined });
       setNotice(response.message);
       setPendingVerification(true);
     } catch (error) {
@@ -70,22 +72,18 @@ export function SignupScreen({ navigation }: Props) {
 
     setVerifying(true);
     setOtpError(undefined);
-    let emailVerified = false;
     try {
       const response = await verifyEmailMutation.mutateAsync({ email: email.trim(), otp });
-      emailVerified = response.verified;
-      if (!response.verified || !response.access_token || !response.user) {
+      if (!response.verified) {
         setOtpError(response.message);
         return;
       }
-      navigation.getParent()?.navigate("Main", { screen: "Home" } as never);
-      await establishVerifiedSession(response);
+      navigation.replace("Login");
+      Alert.alert("Email verified", "Sign in to continue.");
     } catch (error) {
       const detail = isAxiosError<{ detail?: string }>(error) ? error.response?.data?.detail : undefined;
       setOtpError(
-        emailVerified
-          ? "Email verified, but automatic sign-in failed. Please sign in."
-          : typeof detail === "string" ? detail : "Unable to verify your email right now. Please try again.",
+        typeof detail === "string" ? detail : "Unable to verify your email right now. Please try again.",
       );
     } finally {
       setVerifying(false);
@@ -162,6 +160,17 @@ export function SignupScreen({ navigation }: Props) {
             onChangeText={(value) => updateField("email", value)}
             placeholder="name@example.com"
             error={errors.email}
+          />
+          <InputField
+            label="Phone number (optional)"
+            hideLabel
+            leadingIcon="phone"
+            keyboardType="phone-pad"
+            textContentType="telephoneNumber"
+            value={phone}
+            onChangeText={(value) => { setPhone(value); setErrors((current) => ({ ...current, phone: undefined })); }}
+            placeholder="Phone number with country code (optional)"
+            error={errors.phone}
           />
           <InputField
             label="Password"

@@ -9,9 +9,11 @@ import { PrimaryButton } from "@/components/common/PrimaryButton";
 import { RootStackParamList } from "@/navigation/types";
 import { changeMyPassword } from "@/services/accountService";
 import { colors } from "@/theme/colors";
+import { useAuthStore } from "@/store/authStore";
 
 export function SecurityScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
+  const clearSession = useAuthStore((state) => state.clearSession);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -20,9 +22,10 @@ export function SecurityScreen() {
     try {
       setSubmitting(true);
       await changeMyPassword(currentPassword, newPassword);
-      Alert.alert("Password updated", "Your account security settings have been updated.");
       setCurrentPassword("");
       setNewPassword("");
+      clearSession();
+      Alert.alert("Password updated", "Sign in again to continue.", [{ text: "Sign In", onPress: () => navigation.navigate("Auth") }]);
     } catch {
       Alert.alert("Update failed", "Could not change password. Check your current password and try again.");
     } finally {

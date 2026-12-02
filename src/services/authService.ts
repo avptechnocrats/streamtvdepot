@@ -8,6 +8,13 @@ interface AuthResponse {
   user?: UserProfile;
 }
 
+export interface LoginChallenge {
+  challenge_id: string;
+  email_required: boolean;
+  phone_required: boolean;
+  message: string;
+}
+
 export interface SignupResponse {
   verification_required: boolean;
   verification_email_sent: boolean;
@@ -23,22 +30,33 @@ export interface LoginPayload {
 
 // ── Unauthenticated — client_slug injected into body (mirrors middleware.ts) ──
 
-export async function login({ identifier, password, mode }: LoginPayload): Promise<AuthResponse> {
+export async function login({ identifier, password, mode }: LoginPayload): Promise<LoginChallenge> {
   const payload = {
     password,
     client_slug: clientConfig.slug,
     ...(mode === "phone" ? { phone: identifier } : { email: identifier }),
   };
 
-  const { data } = await apiClient.post<AuthResponse>("/auth/user/login", payload);
+  const { data } = await apiClient.post<LoginChallenge>("/auth/user/login", payload, { timeout: 60000 });
   return data;
 }
 
-export async function signup(fullName: string, email: string, password: string): Promise<SignupResponse> {
+export async function sendPhoneOtp(phone: string): Promise<LoginChallenge> {
+  const { data } = await apiClient.post<LoginChallenge>("/auth/user/phone-otp/send", { phone, client_slug: clientConfig.slug }, { timeout: 60000 });
+  return data;
+}
+
+export async function verifyLoginChallenge(challengeId: string, otp: string): Promise<AuthResponse> {
+  const { data } = await apiClient.post<AuthResponse>("/auth/user/login/verify", { challenge_id: challengeId, otp, client_slug: clientConfig.slug }, { timeout: 30000 });
+  return data;
+}
+
+export async function signup(fullName: string, email: string, password: string, phone?: string): Promise<SignupResponse> {
   const { data } = await apiClient.post<SignupResponse>("/auth/user/signup", {
     full_name: fullName,
     email,
     password,
+    ...(phone ? { phone } : {}),
     client_slug: clientConfig.slug,
   });
   return data;

@@ -24,6 +24,16 @@ export async function updateMyProfile(payload: UserProfileUpdate): Promise<UserP
   return data;
 }
 
+export async function sendPhoneVerification(password: string): Promise<{ message: string }> {
+  const { data } = await apiClient.post<{ message: string }>("/auth/user/account/phone-verification/send", { password }, { timeout: 30000 });
+  return data;
+}
+
+export async function confirmPhoneVerification(otp: string): Promise<UserProfile> {
+  const { data } = await apiClient.post<UserProfile>("/auth/user/account/phone-verification/confirm", { otp }, { timeout: 30000 });
+  return data;
+}
+
 export async function changeMyPassword(currentPassword: string, newPassword: string): Promise<void> {
   await apiClient.post("/auth/user/change-password", {
     current_password: currentPassword,

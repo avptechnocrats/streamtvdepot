@@ -5,10 +5,14 @@ import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import MaterialCommunityIcons from "react-native-vector-icons/MaterialCommunityIcons";
 import { PageTitleHeader } from "@/components/common/PageTitleHeader";
 import { PrimaryButton } from "@/components/common/PrimaryButton";
+import { InputField } from "@/components/common/InputField";
 import { Screen } from "@/components/common/Screen";
 import { useAuthStore } from "@/store/authStore";
 import { RootStackParamList } from "@/navigation/types";
 import { colors } from "@/theme/colors";
+import { isAxiosError } from "axios";
+import { confirmPhoneVerification, sendPhoneVerification, updateMyProfile } from "@/services/accountService";
+import { normalizePhone } from "@/utils/authValidation";
 
 type AccountRow = {
   label: string;
@@ -55,7 +59,15 @@ export function AccountScreen() {
   const token = useAuthStore((s) => s.token);
   const user = useAuthStore((s) => s.user);
   const clearSession = useAuthStore((s) => s.clearSession);
+  const updateUser = useAuthStore((s) => s.updateUser);
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [phoneVerificationOpen, setPhoneVerificationOpen] = useState(false);
+  const [phoneVerificationSent, setPhoneVerificationSent] = useState(false);
+  const [phonePassword, setPhonePassword] = useState("");
+  const [phoneOtp, setPhoneOtp] = useState("");
+  const [phoneBusy, setPhoneBusy] = useState(false);
+  const [phoneEditOpen, setPhoneEditOpen] = useState(false);
+  const [phoneValue, setPhoneValue] = useState("");
 
   useEffect(() => {
     setAvatarFailed(false);
@@ -64,6 +76,54 @@ export function AccountScreen() {
   const avatarUrl = typeof user?.avatar_url === "string" && !/^(null|undefined)$/i.test(user.avatar_url.trim())
     ? user.avatar_url.trim() : "";
   const displayName = user?.full_name?.trim() || "Your account";
+
+  const verifyPhone = async () => {
+    if (!token) return;
+    setPhoneBusy(true);
+    try {
+      if (!phoneVerificationSent) {
+        const result = await sendPhoneVerification(phonePassword);
+        setPhonePassword("");
+        setPhoneVerificationSent(true);
+        Alert.alert("Phone verification", result.message);
+      } else {
+        const updated = await confirmPhoneVerification(phoneOtp);
+        updateUser(updated);
+        setPhoneVerificationOpen(false);
+        setPhoneVerificationSent(false);
+        setPhoneOtp("");
+        Alert.alert("Phone verified", "Your phone number is verified.");
+      }
+    } catch (error) {
+      const detail = isAxiosError<{ detail?: string }>(error) ? error.response?.data?.detail : undefined;
+      Alert.alert("Phone verification", typeof detail === "string" ? detail : "Please try again later.");
+    } finally {
+      setPhoneBusy(false);
+    }
+  };
+
+  const savePhone = async () => {
+    const phone = normalizePhone(phoneValue);
+    if (!/^\+[1-9]\d{6,14}$/.test(phone)) {
+      Alert.alert("Phone number", "Enter a valid phone number with its country code.");
+      return;
+    }
+    setPhoneBusy(true);
+    try {
+      const updated = await updateMyProfile({ phone });
+      updateUser(updated);
+      setPhoneEditOpen(false);
+      setPhoneVerificationOpen(false);
+      setPhoneVerificationSent(false);
+      setPhoneOtp("");
+      setPhonePassword("");
+    } catch (error) {
+      const detail = isAxiosError<{ detail?: string }>(error) ? error.response?.data?.detail : undefined;
+      Alert.alert("Phone number", typeof detail === "string" ? detail : "Please try again later.");
+    } finally {
+      setPhoneBusy(false);
+    }
+  };
 
   const generalRows: AccountRow[] = [
     { label: "Account details", icon: "account-circle-outline", rightText: "Coming soon" },
@@ -114,6 +174,20 @@ export function AccountScreen() {
                 {user?.email ? <Text style={styles.profileEmail} numberOfLines={1}>{user.email}</Text> : null}
               </View>
             </View>
+            <View style={{ gap: 10 }}>
+              {!phoneEditOpen ? <Pressable onPress={() => { setPhoneValue(user?.phone ?? ""); setPhoneEditOpen(true); setPhoneVerificationOpen(false); }}><Text style={{ color: colors.primaryStrong, textAlign: "center", fontWeight: "600" }}>{user?.phone ? "Change phone number" : "Add phone number"}</Text></Pressable> : <>
+                <InputField label="Phone number" keyboardType="phone-pad" value={phoneValue} onChangeText={setPhoneValue} placeholder="+12025550123" />
+                <PrimaryButton label={phoneBusy ? "Please wait..." : "Save phone number"} onPress={savePhone} disabled={phoneBusy} />
+                <Pressable disabled={phoneBusy} onPress={() => setPhoneEditOpen(false)}><Text style={{ color: colors.textSecondary, textAlign: "center" }}>Cancel</Text></Pressable>
+              </>}
+            </View>
+            {user?.phone && !user.is_phone_verified && !phoneEditOpen ? <View style={{ gap: 10 }}>
+              {!phoneVerificationOpen ? <Pressable onPress={() => setPhoneVerificationOpen(true)}><Text style={{ color: colors.primaryStrong, textAlign: "center", fontWeight: "600" }}>Verify phone number</Text></Pressable> : <>
+                <InputField label={phoneVerificationSent ? "SMS verification code" : "Current password"} secureTextEntry={!phoneVerificationSent} keyboardType={phoneVerificationSent ? "number-pad" : "default"} value={phoneVerificationSent ? phoneOtp : phonePassword} onChangeText={phoneVerificationSent ? (value) => setPhoneOtp(value.replace(/\D/g, "").slice(0, 6)) : setPhonePassword} maxLength={phoneVerificationSent ? 6 : undefined} />
+                <PrimaryButton label={phoneBusy ? "Please wait..." : phoneVerificationSent ? "Confirm code" : "Send code"} onPress={verifyPhone} disabled={phoneBusy || (phoneVerificationSent ? phoneOtp.length !== 6 : !phonePassword)} />
+                <Pressable disabled={phoneBusy} onPress={() => { setPhoneVerificationOpen(false); setPhoneVerificationSent(false); setPhonePassword(""); setPhoneOtp(""); }}><Text style={{ color: colors.textSecondary, textAlign: "center" }}>Cancel</Text></Pressable>
+              </>}
+            </View> : null}
             <SectionCard title="General" rows={generalRows} />
             <SectionCard title="Subscription" rows={subscriptionRows} />
             <SectionCard title="Preferences" rows={preferenceRows} />

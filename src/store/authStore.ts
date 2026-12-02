@@ -11,6 +11,7 @@ interface AuthState {
   setSession: (token: string, user: UserProfile, refreshToken?: string | null) => Promise<void>;
   hydrateSession: () => Promise<void>;
   setTokenOnly: (token: string, refreshToken?: string | null) => Promise<void>;
+  updateUser: (user: UserProfile) => void;
   clearSession: () => void;
 }
 
@@ -27,6 +28,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     await saveTokens(token, refreshToken);
     set({ token, refreshToken });
   },
+  updateUser: (user) => set({ user }),
   hydrateSession: async () => {
     try {
       const persistedAccess = await getAccessToken();

@@ -66,6 +66,7 @@ export interface UserProfile {
   full_name: string;
   email: string;
   phone?: string | null;
+  is_phone_verified?: boolean;
   country?: string | null;
   avatar_url?: string | null;
 }
