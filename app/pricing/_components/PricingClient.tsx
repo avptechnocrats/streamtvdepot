@@ -143,7 +143,7 @@ function PlanCard({
                     <button
                         onClick={() => onChoose(plan)}
                         className={`w-full py-2.5 rounded-xl text-sm font-semibold transition-all ${popular
-                            ? "bg-primary text-primary-foreground hover:bg-primary/90 shadow-md"
+                            ? "primary-action bg-primary text-primary-foreground hover:bg-primary/90 shadow-md"
                             : "bg-muted text-foreground hover:bg-muted/70 border border-border/50"
                             }`}
                     >
@@ -353,7 +353,7 @@ export default function PricingClient() {
                 ) : (
                     <Tabs value={activeBillingTab} onValueChange={value => setSelectedBillingTab(value as BillingTab)} className="mx-auto max-w-6xl">
                         <TabsList className="mx-auto grid w-full max-w-sm" style={{ gridTemplateColumns: `repeat(${availableBillingTabs.length}, minmax(0, 1fr))` }} aria-label="Plan billing cycle">
-                            {availableBillingTabs.map(tab => <TabsTrigger key={tab.value} value={tab.value}>{tab.label}</TabsTrigger>)}
+                            {availableBillingTabs.map(tab => <TabsTrigger key={tab.value} value={tab.value} className={activeBillingTab === tab.value ? "primary-action data-[state=active]:bg-primary data-[state=active]:text-primary-foreground" : undefined}>{tab.label}</TabsTrigger>)}
                         </TabsList>
                         <TabsContent value={activeBillingTab}>
                     <div className="relative pt-6">
