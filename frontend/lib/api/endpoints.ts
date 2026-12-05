@@ -119,10 +119,12 @@ export const ENDPOINTS = {
         liveTvAdBreaks: (id: string) => `/admin/content/live-streams/${id}/ad-breaks`,
         // EPG
         epgChannels: "/admin/content/epg/channels",
+        epgAvailability: "/admin/content/epg/availability",
         epgPrograms: (channelId: string) => `/admin/content/epg/${channelId}/programs`,
         epgProgram: (programId: string) => `/admin/content/epg/programs/${programId}`,
         epgReorder: (channelId: string) => `/admin/content/epg/${channelId}/programs/reorder`,
         epgImport: (channelId: string) => `/admin/content/epg/${channelId}/import`,
+        epgRefresh: (channelId: string) => `/admin/content/epg/${channelId}/refresh`,
         epgSchedule: (channelId: string) => `/admin/content/epg/${channelId}/schedule`,
         series: "/admin/content/series",
         seriesTrash: "/admin/content/series/trash",

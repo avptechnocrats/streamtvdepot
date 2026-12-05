@@ -3,6 +3,36 @@
 from html import escape
 
 
+def generate_sign_in_code_email_html(
+    company_name: str,
+    recipient_name: str,
+    code: str,
+    logo_url: str | None = None,
+    footer_text: str | None = None,
+) -> str:
+    company = escape(company_name)
+    recipient = escape(recipient_name or "there")
+    safe_code = escape(code)
+    logo = f'<img src="{escape(logo_url, quote=True)}" alt="{escape(company_name, quote=True)}" width="140" style="display:block;max-width:140px;height:auto;border:0;">' if logo_url else f'<span style="color:#ffffff;font-size:20px;font-weight:700;">{company}</span>'
+    footer = f'<p style="margin:0 0 12px;color:#707780;font-size:12px;line-height:1.6;">{escape(footer_text).replace(chr(10), "<br>")}</p>' if footer_text else ""
+    return f'''<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body style="margin:0;padding:0;background:#f3f5f6;font-family:Arial,Helvetica,sans-serif;color:#20252a;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f3f5f6;"><tr><td align="center" style="padding:32px 16px;">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#ffffff;border:1px solid #e1e5e8;">
+<tr><td style="background:#171b20;padding:24px 32px;">{logo}</td></tr>
+<tr><td style="padding:32px;">
+<h1 style="margin:0 0 20px;font-size:24px;line-height:1.25;color:#171b20;">Your sign-in code</h1>
+<p style="margin:0 0 16px;font-size:15px;line-height:1.6;">Hi {recipient},</p>
+<p style="margin:0 0 20px;font-size:15px;line-height:1.6;">Use this code to sign in to {company}:</p>
+<p style="margin:0 0 20px;padding:18px 20px;background:#f1f4f5;border-left:4px solid #327a69;font-size:30px;font-weight:700;line-height:1.2;color:#171b20;">{safe_code}</p>
+<p style="margin:0 0 16px;font-size:14px;line-height:1.6;">This code expires in 10 minutes. Do not share it with anyone.</p>
+<p style="margin:0;font-size:14px;line-height:1.6;color:#5d6670;">If you did not request this code, you can safely ignore this email.</p>
+</td></tr>
+<tr><td style="padding:24px 32px;border-top:1px solid #e1e5e8;">{footer}<p style="margin:0;color:#707780;font-size:12px;line-height:1.6;">{company}</p></td></tr>
+</table></td></tr></table></body></html>'''
+
+
 def generate_professional_email_html(
     subject: str,
     body_text: str,

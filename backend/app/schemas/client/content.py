@@ -3,11 +3,24 @@ import uuid
 from typing import Literal
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.models.client.content import AccessType, ContentStatus
 from app.schemas.client.tags import ContentTagFields
+
+
+def _validate_epg_url(value: str | None) -> str | None:
+    if value is None:
+        return None
+    value = value.strip()
+    if not value:
+        return None
+    parsed = urlsplit(value)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+        raise ValueError("EPG URL must be an HTTP(S) URL without embedded credentials")
+    return value
 
 
 # ─── Thumbnail URL helpers ────────────────────────────────────────────────────
@@ -799,6 +812,7 @@ class LiveStreamCreate(ContentTagFields):
     language: list[str] = []
     source: str = "external"
     stream_url: str | None = None
+    epg_url: str | None = None
     thumbnails: dict = {}
     is_active: bool = True
     is_featured: bool = False
@@ -809,6 +823,11 @@ class LiveStreamCreate(ContentTagFields):
     # Streaming engine for RTMP channels; omitted → the server default (LIVE_PIPELINE if it can run).
     pipeline: Literal["legacy", "aws"] | None = None
     live_options: LiveOptionsIn | None = None
+
+    @field_validator("epg_url")
+    @classmethod
+    def validate_epg_url(cls, value: str | None) -> str | None:
+        return _validate_epg_url(value)
 
 
 class LivePipelineStatusOut(BaseModel):
@@ -831,6 +850,7 @@ class LiveStreamUpdate(ContentTagFields):
     language: list[str] | None = None
     source: str | None = None
     stream_url: str | None = None
+    epg_url: str | None = None
     thumbnails: dict | None = None
     is_active: bool | None = None
     is_featured: bool | None = None
@@ -838,6 +858,11 @@ class LiveStreamUpdate(ContentTagFields):
     geo_fencing: dict | None = None
     access_type: str | None = None
     subscription_plan_ids: list[str] | None = None
+
+    @field_validator("epg_url")
+    @classmethod
+    def validate_epg_url(cls, value: str | None) -> str | None:
+        return _validate_epg_url(value)
 
 
 class LiveStreamOut(ContentTagFields):
@@ -851,6 +876,7 @@ class LiveStreamOut(ContentTagFields):
     language: list[str]
     source: str
     stream_url: str | None
+    epg_url: str | None = None
     rtmp_key: str | None
     rtmp_ingest_url: str | None = None
     stream_status: str

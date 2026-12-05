@@ -35,6 +35,7 @@ JOB_SCHEDULES: dict[str, str] = {
     "grace_period_monitoring": "30 0 * * * UTC",
     "user_subscription_renewal": "*/5 * * * * UTC",
     "user_pre_renewal_reminders": "*/15 * * * * UTC",
+    "external_epg_refresh": "0 */6 * * * UTC",
 }
 
 JOB_NAMES: dict[str, str] = {
@@ -44,6 +45,7 @@ JOB_NAMES: dict[str, str] = {
     "grace_period_monitoring": "Grace period escalation emails and access suspension",
     "user_subscription_renewal": "End-User(viewer): Process subscription renewals (client's own gateway)",
     "user_pre_renewal_reminders": "End-User(viewer): Send T-14, T-7, T-3, T-1 day viewer renewal reminder emails",
+    "external_epg_refresh": "Refresh external live TV program guides",
 }
 
 JOB_EXECUTORS: dict[str, Callable[[], Any]] = {}
@@ -385,6 +387,7 @@ def schedule_jobs() -> AsyncIOScheduler:
     scheduler = AsyncIOScheduler(timezone="UTC")
     from app.core.episode_transcoding import process_episode_transcodes
     from app.core.partner_ingest import process_partner_deliveries
+    from app.tasks.epg_refresh import refresh_external_epg_feeds
 
     JOB_NAMES["partner_deliveries"] = "Provision partner delivery buckets and ingest metadata packages"
     JOB_SCHEDULES["partner_deliveries"] = "Every minute"
@@ -399,6 +402,14 @@ def schedule_jobs() -> AsyncIOScheduler:
         func=JOB_EXECUTORS["episode_transcoding"], trigger="interval", seconds=60,
         id="episode_transcoding", name=JOB_NAMES["episode_transcoding"],
         coalesce=True, max_instances=1, replace_existing=True,
+    )
+
+    JOB_EXECUTORS["external_epg_refresh"] = _job_wrapper("external_epg_refresh", refresh_external_epg_feeds)
+    scheduler.add_job(
+        func=JOB_EXECUTORS["external_epg_refresh"],
+        trigger=CronTrigger(hour="*/6", minute=0, timezone="UTC"),
+        id="external_epg_refresh", name=JOB_NAMES["external_epg_refresh"],
+        coalesce=True, max_instances=1, misfire_grace_time=3600, replace_existing=True,
     )
 
     JOB_EXECUTORS["monthly_usage_collection"] = _job_wrapper("monthly_usage_collection", _monthly_usage_collection_job)

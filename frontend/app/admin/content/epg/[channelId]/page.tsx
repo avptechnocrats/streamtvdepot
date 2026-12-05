@@ -37,6 +37,7 @@ import {
     AlertTriangle,
     CheckCircle2,
     ChevronRight,
+    ChevronLeft,
     Repeat,
     CalendarClock,
     ChevronDown,
@@ -46,12 +47,15 @@ import {
     listEPGPrograms,
     saveEPGSchedule,
     importEPGXMLTV,
+    refreshEPGXMLTV,
     type EPGChannelSummary,
     type EPGProgramOut,
     type EPGScheduleProgramItem,
 } from "@/lib/api";
 import { listVideos, type VideoOut } from "@/lib/api";
-import { format, addMinutes, parseISO } from "date-fns";
+import { format, addDays, addMinutes, parseISO } from "date-fns";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Input } from "@/components/ui/input";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -102,6 +106,8 @@ interface ScheduleItem {
     category?: string | null;
     rating?: string | null;
     thumbnail_url?: string | null;
+    start_time?: string;
+    end_time?: string;
 }
 
 let _uid = 0;
@@ -236,12 +242,14 @@ function VideoItem({ video, onAdd }: VideoItemProps) {
 
 interface XMLTVImportProps {
     channelId: string;
-    onImported: () => void;
+    onImported: (url?: string) => void;
     onClose: () => void;
 }
 
 function XMLTVImportModal({ channelId, onImported, onClose }: XMLTVImportProps) {
     const [file, setFile] = useState<File | null>(null);
+    const [importSource, setImportSource] = useState("file");
+    const [url, setUrl] = useState("");
     const [replace, setReplace] = useState(false);
     const [importing, setImporting] = useState(false);
     const [result, setResult] = useState<{ imported: number; skipped: number; errors: string[] } | null>(null);
@@ -266,32 +274,50 @@ function XMLTVImportModal({ channelId, onImported, onClose }: XMLTVImportProps) 
     };
 
     const handleImport = async () => {
-        if (!file) return;
+        if (importing) return;
+        let source: File | string;
+        if (importSource === "file") {
+            if (!file) return;
+            source = file;
+        } else {
+            try {
+                const parsed = new URL(url.trim());
+                if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) throw new Error();
+                source = parsed.href;
+            } catch {
+                setError("Enter a valid HTTP or HTTPS XMLTV URL without embedded credentials");
+                return;
+            }
+        }
         setImporting(true);
         setError(null);
         setResult(null);
         try {
-            const res = await importEPGXMLTV(channelId, file, replace);
+            const res = await importEPGXMLTV(channelId, source, replace);
             setResult(res);
-            onImported();
+            onImported(typeof source === "string" ? source : undefined);
         } catch (err: unknown) {
-            setError(err instanceof Error ? err.message : "Import failed");
+            const detail = (err as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
+            setError(typeof detail === "string" ? detail : err instanceof Error ? err.message : "Import failed");
         } finally {
             setImporting(false);
         }
     };
 
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60" onClick={onClose}>
-            <div className="bg-card border border-border rounded-xl shadow-2xl w-full max-w-md mx-4" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60" onClick={() => { if (!importing) onClose(); }}>
+            <div className="bg-card border border-border rounded-xl shadow-2xl w-full max-w-md mx-4 max-h-[calc(100dvh-2rem)] overflow-y-auto" onClick={(e) => e.stopPropagation()}>
                 <div className="flex items-center justify-between px-5 py-4 border-b border-border">
                     <h2 className="font-semibold text-foreground">Import from XMLTV</h2>
-                    <button type="button" aria-label="Close XMLTV import" onClick={onClose} className="text-muted-foreground hover:text-foreground transition-colors"><X size={18} /></button>
+                    <button type="button" aria-label="Close XMLTV import" disabled={importing} onClick={onClose} className="text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50"><X size={18} /></button>
                 </div>
                 <div className="p-5 space-y-4">
-                    <p className="text-sm text-muted-foreground">
-                        Upload an XMLTV-format XML file. All <code className="bg-secondary px-1 rounded text-xs">&lt;programme&gt;</code> entries will be imported.
-                    </p>
+                    <Tabs value={importSource} onValueChange={(value) => { setImportSource(value); setError(null); setResult(null); }}>
+                        <TabsList aria-label="XMLTV import source" className="grid w-full grid-cols-2">
+                            <TabsTrigger value="file" disabled={importing || !!result}>File Upload</TabsTrigger>
+                            <TabsTrigger value="url" disabled={importing || !!result}>XMLTV URL</TabsTrigger>
+                        </TabsList>
+                        <TabsContent value="file">
                     <div
                         className="flex cursor-pointer flex-col items-center gap-4 rounded-2xl border-2 border-dashed border-border p-8 text-center text-muted-foreground transition-colors hover:border-primary/50 hover:text-foreground"
                         onClick={() => { if (!importing) fileRef.current?.click(); }}
@@ -307,8 +333,22 @@ function XMLTVImportModal({ channelId, onImported, onClose }: XMLTVImportProps) 
                     </div>
                     <input ref={fileRef} type="file" accept=".xml,text/xml,application/xml" className="hidden" disabled={importing}
                         onChange={event => { selectFile(event.target.files?.[0] ?? null); event.target.value = ""; }} />
+                        </TabsContent>
+                        <TabsContent value="url" className="space-y-2 py-2">
+                            <label htmlFor="xmltv-feed-url" className="text-sm font-medium text-foreground">XMLTV URL</label>
+                            <Input
+                                id="xmltv-feed-url"
+                                type="url"
+                                placeholder="https://example.com/epg.xml"
+                                value={url}
+                                disabled={importing || !!result}
+                                onChange={(event) => { setUrl(event.target.value); setError(null); }}
+                                aria-invalid={!!error}
+                            />
+                        </TabsContent>
+                    </Tabs>
                     <label className="flex items-center gap-2.5 cursor-pointer select-none">
-                        <input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} className="w-4 h-4 rounded accent-primary" />
+                        <input type="checkbox" checked={replace} disabled={importing || !!result} onChange={(e) => setReplace(e.target.checked)} className="w-4 h-4 rounded accent-primary" />
                         <span className="text-sm text-foreground">Replace existing programs <span className="text-xs text-muted-foreground">(clears before import)</span></span>
                     </label>
                     {result && (
@@ -320,9 +360,9 @@ function XMLTVImportModal({ channelId, onImported, onClose }: XMLTVImportProps) 
                     )}
                     {error && <p className="text-xs text-red-400 flex items-center gap-1"><AlertTriangle size={12} />{error}</p>}
                     <div className="flex gap-2">
-                        <button onClick={onClose} className="flex-1 h-9 rounded-lg bg-secondary text-sm font-medium hover:bg-accent transition-colors">{result ? "Close" : "Cancel"}</button>
+                        <button onClick={onClose} disabled={importing} className="flex-1 h-9 rounded-lg bg-secondary text-sm font-medium hover:bg-accent transition-colors disabled:opacity-50">{result ? "Close" : "Cancel"}</button>
                         {!result && (
-                            <button onClick={handleImport} disabled={!file || importing}
+                            <button onClick={handleImport} disabled={(importSource === "file" ? !file : !url.trim()) || importing}
                                 className="flex-1 h-9 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 disabled:opacity-50 transition-colors flex items-center justify-center gap-1.5">
                                 {importing ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}Import
                             </button>
@@ -362,8 +402,12 @@ export default function EPGSchedulerPage() {
     const [removingIds, setRemovingIds] = useState<Set<string>>(new Set());
     const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(null);
     const [showImport, setShowImport] = useState(false);
+    const [refreshingEPG, setRefreshingEPG] = useState(false);
     const [loadingExisting, setLoadingExisting] = useState(false);
     const [channelReady, setChannelReady] = useState(false);
+    const [currentTime, setCurrentTime] = useState(() => Date.now());
+    const canEditSchedule = channelReady && channel?.source === "rtmp";
+    const isExternal = channelReady && channel?.source === "external";
     const [confirmClear, setConfirmClear] = useState(false);
     const loadRequestRef = useRef(0);
 
@@ -371,6 +415,13 @@ export default function EPGSchedulerPage() {
         setToast({ text, ok });
         setTimeout(() => setToast(null), 3500);
     }
+
+    useEffect(() => {
+        if (!isExternal) return;
+        setCurrentTime(Date.now());
+        const timer = setInterval(() => setCurrentTime(Date.now()), 60_000);
+        return () => clearInterval(timer);
+    }, [isExternal]);
 
     // Load channel info
     useEffect(() => {
@@ -409,9 +460,10 @@ export default function EPGSchedulerPage() {
     }, []);
 
     useEffect(() => {
+        if (!canEditSchedule) return;
         const t = setTimeout(() => fetchVideos(videoSearch), 300);
         return () => clearTimeout(t);
-    }, [videoSearch, fetchVideos]);
+    }, [videoSearch, fetchVideos, canEditSchedule]);
 
     // Load existing schedule for the selected date
     const loadExistingSchedule = useCallback(async (silent = false) => {
@@ -431,9 +483,11 @@ export default function EPGSchedulerPage() {
                     category: p.category,
                     rating: p.rating,
                     thumbnail_url: p.thumbnail_url,
+                    start_time: p.start_time,
+                    end_time: p.end_time,
                 })));
                 // Set schedule start to the first program's start time
-                setScheduleStart(toLocalDatetimeValue(parseISO(programs[0].start_time)));
+                if (canEditSchedule) setScheduleStart(toLocalDatetimeValue(parseISO(programs[0].start_time)));
                 if (programs[0].playout_mode === "loop" || programs[0].playout_mode === "schedule") {
                     setPlayoutMode(programs[0].playout_mode);
                 }
@@ -447,7 +501,21 @@ export default function EPGSchedulerPage() {
         } finally {
             if (requestId === loadRequestRef.current) setLoadingExisting(false);
         }
-    }, [channelId, scheduleStart]);
+    }, [channelId, scheduleStart, canEditSchedule]);
+
+    const handleRefreshEPG = async () => {
+        if (!channel?.epg_url || refreshingEPG) return;
+        setRefreshingEPG(true);
+        try {
+            const result = await refreshEPGXMLTV(channelId);
+            await loadExistingSchedule(true);
+            showToast(`EPG refreshed — ${result.imported} programs`);
+        } catch (err: unknown) {
+            showToast(err instanceof Error ? err.message : "Failed to refresh EPG", false);
+        } finally {
+            setRefreshingEPG(false);
+        }
+    };
 
     // Auto-load on initial page visit (once channel is confirmed)
     useEffect(() => {
@@ -472,7 +540,7 @@ export default function EPGSchedulerPage() {
     );
 
     const handleDragEnd = (event: DragEndEvent) => {
-        if (saving) return;
+        if (!canEditSchedule || saving) return;
         const { active, over } = event;
         if (!over || active.id === over.id) return;
         const oldIdx = items.findIndex((i) => i.tempId === active.id);
@@ -482,7 +550,7 @@ export default function EPGSchedulerPage() {
 
     // Add video to schedule
     const addVideo = (video: VideoOut) => {
-        if (saving || loadingExisting) return;
+        if (!canEditSchedule || saving || loadingExisting) return;
         const durationMins = secToMin(video.duration) || 30; // fallback 30 min if no duration
         // Compute when this video will start (current end of schedule)
         const startOffset = items.reduce((sum, i) => sum + i.duration_minutes, 0);
@@ -508,7 +576,7 @@ export default function EPGSchedulerPage() {
     };
 
     const removeItem = async (tempId: string) => {
-        if (saving) return;
+        if (!canEditSchedule || saving) return;
         const newItems = items.filter((i) => i.tempId !== tempId);
         setItems(newItems);
         setRemovingIds((prev) => new Set(prev).add(tempId));
@@ -550,6 +618,7 @@ export default function EPGSchedulerPage() {
 
     // Clear all programs and save empty schedule
     const handleClearSchedule = async () => {
+        if (!canEditSchedule) return;
         const previousItems = items;
         setConfirmClear(false);
         setItems([]);
@@ -571,6 +640,7 @@ export default function EPGSchedulerPage() {
 
     // Save schedule
     const handleSave = async () => {
+        if (!canEditSchedule) return;
         if (items.length === 0) {
             // Saving empty schedule = delete all programs for this date
             setConfirmClear(true);
@@ -601,16 +671,16 @@ export default function EPGSchedulerPage() {
     };
 
     return (
-        <div className="flex flex-col h-screen overflow-hidden">
+        <div className="sticky top-16 flex flex-col h-[calc(100vh-4rem)] overflow-hidden">
             {/* ── Top bar ── */}
-            <div className="flex items-center gap-3 px-5 py-3 border-b border-border bg-card shrink-0">
+            <div className="flex flex-wrap items-center gap-3 px-5 py-3 border-b border-border bg-card shrink-0">
                 <Link href="/admin/content/epg" className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors">
                     <ArrowLeft size={17} />
                 </Link>
-                <div className="flex-1 min-w-0">
+                <div className="flex-1 min-w-[220px]">
                     <div className="inline-flex max-w-full items-center gap-2 rounded-lg border border-border bg-secondary/80 px-3 py-1 shadow-sm">
                         <span className="text-sm font-medium text-muted-foreground whitespace-nowrap">Channel :</span>
-                        <div className="relative min-w-[220px] max-w-[420px]">
+                        <div className="relative min-w-0 w-48 sm:w-56 max-w-full">
                             <select
                                 value={channelId}
                                 onChange={(event) => router.push(`/admin/content/epg/${event.target.value}`)}
@@ -621,7 +691,7 @@ export default function EPGSchedulerPage() {
                                 {!channelReady && <option value={channelId}>Loading channel...</option>}
                                 {channelReady && channels.map((item) => (
                                     <option key={item.id} value={item.id}>
-                                        {item.title} ({item.source.toUpperCase()})
+                                        {item.title} ({item.source === "external" ? "HLS" : item.source.toUpperCase()})
                                     </option>
                                 ))}
                             </select>
@@ -631,45 +701,64 @@ export default function EPGSchedulerPage() {
                 </div>
                 <button
                     onClick={() => setShowImport(true)}
-                    disabled={saving || loadingExisting}
+                    disabled={!channelReady || saving || loadingExisting}
                     className="flex items-center gap-1.5 px-3 h-8 rounded-lg border border-border bg-card text-sm font-medium text-foreground hover:bg-accent/40 transition-colors"
                 >
                     <Upload size={13} /> Import XMLTV
                 </button>
-                <button
+                {channelReady && channel?.source === "external" && channel.epg_url && <div className="flex min-w-0 max-w-full items-center gap-2 rounded-md border border-border bg-card px-2 py-1">
+                    <a href={channel.epg_url} target="_blank" rel="noreferrer" title={channel.epg_url} className="max-w-56 truncate text-xs text-muted-foreground underline underline-offset-2">
+                        XMLTV: {channel.epg_url}
+                    </a>
+                    <button
+                        type="button"
+                        onClick={() => void handleRefreshEPG()}
+                        disabled={refreshingEPG || saving || loadingExisting}
+                        className="flex h-7 shrink-0 items-center gap-1.5 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                    >
+                        {refreshingEPG ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
+                        Refresh EPG
+                    </button>
+                </div>}
+                {canEditSchedule && <button
                     onClick={() => setConfirmClear(true)}
                     disabled={saving || loadingExisting}
                     title="Delete all programs for this date"
                     className="flex items-center gap-1.5 px-3 h-8 rounded-lg border border-red-500/40 text-red-400 text-sm font-medium hover:bg-red-500/10 disabled:opacity-50 transition-colors"
                 >
                     <Trash2 size={13} /> Clear Schedule
-                </button>
-                <button
+                </button>}
+                {canEditSchedule && <button
                     onClick={handleSave}
                     disabled={saving || loadingExisting}
                     className="flex items-center gap-1.5 px-4 h-8 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 disabled:opacity-50 transition-colors"
                 >
                     {saving ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
                     Save Schedule
-                </button>
+                </button>}
             </div>
 
             {/* ── Schedule config bar ── */}
             <div className="flex items-center gap-4 px-5 py-3 border-b border-border bg-card/50 shrink-0 flex-wrap">
                 {/* Date & time */}
-                <div className="flex items-center gap-2">
-                    <label className="text-xs font-medium text-muted-foreground whitespace-nowrap">Schedule Start</label>
+                <div className="flex flex-wrap items-center gap-2">
+                    <label className="text-xs font-medium text-muted-foreground whitespace-nowrap">{canEditSchedule ? "Schedule Start" : "Schedule Date"}</label>
+                    {isExternal && <button type="button" title="Previous day" aria-label="Previous day" disabled={saving || loadingExisting || refreshingEPG} onClick={() => setScheduleStart(`${format(addDays(localDatetimeToDate(scheduleStart), -1), "yyyy-MM-dd")}T00:00`)} className="flex h-8 w-8 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-50"><ChevronLeft size={15} /></button>}
                     <input
-                        type="datetime-local"
-                        value={scheduleStart}
-                        onChange={(e) => setScheduleStart(e.target.value)}
-                        disabled={saving || loadingExisting}
+                        type={canEditSchedule ? "datetime-local" : "date"}
+                        value={canEditSchedule ? scheduleStart : scheduleDate}
+                        onChange={(e) => { if (e.target.value) setScheduleStart(canEditSchedule ? e.target.value : `${e.target.value}T00:00`); }}
+                        disabled={!channelReady || saving || loadingExisting}
                         className="h-8 rounded-lg bg-secondary border border-border px-2.5 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary disabled:cursor-not-allowed disabled:opacity-50"
                     />
+                    {isExternal && <>
+                        <button type="button" title="Next day" aria-label="Next day" disabled={saving || loadingExisting || refreshingEPG} onClick={() => setScheduleStart(`${format(addDays(localDatetimeToDate(scheduleStart), 1), "yyyy-MM-dd")}T00:00`)} className="flex h-8 w-8 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-50"><ChevronRight size={15} /></button>
+                        <button type="button" disabled={saving || loadingExisting || refreshingEPG} onClick={() => setScheduleStart(`${format(new Date(), "yyyy-MM-dd")}T00:00`)} className="h-8 rounded-md border border-border px-3 text-xs font-medium text-foreground hover:bg-secondary disabled:opacity-50">Today</button>
+                    </>}
                 </div>
 
                 {/* Playout mode */}
-                <div className="flex items-center gap-2">
+                {canEditSchedule && <div className="flex items-center gap-2">
                     <label className="text-xs font-medium text-muted-foreground whitespace-nowrap">Playout Mode</label>
                     <div className="flex rounded-lg border border-border overflow-hidden text-sm">
                         <button
@@ -687,19 +776,19 @@ export default function EPGSchedulerPage() {
                             <Repeat size={13} /> Loop
                         </button>
                     </div>
-                </div>
+                </div>}
 
                 {/* Schedule summary */}
                 {items.length > 0 && (
                     <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
                         <Clock size={12} />
                         <span>{items.length} program{items.length !== 1 ? "s" : ""} · {formatDuration(totalDuration)} total</span>
-                        {scheduleEnd && <span>· Ends {formatDatetime(scheduleEnd)}</span>}
+                        {canEditSchedule && scheduleEnd && <span>· Ends {formatDatetime(scheduleEnd)}</span>}
                     </div>
                 )}
 
                 {/* Load existing */}
-                <button
+                {!isExternal && <button
                     onClick={() => loadExistingSchedule(false)}
                     disabled={saving || loadingExisting}
                     title="Load existing schedule for this date"
@@ -707,13 +796,13 @@ export default function EPGSchedulerPage() {
                 >
                     {loadingExisting ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}
                     Load existing
-                </button>
+                </button>}
             </div>
 
             {/* ── Two-panel body ── */}
             <div className="flex flex-1 overflow-hidden">
                 {/* ── LEFT: Video Library ── */}
-                <div className="w-72 shrink-0 flex flex-col border-r border-border bg-card/30">
+                {canEditSchedule && <div className="w-36 sm:w-72 shrink-0 flex flex-col border-r border-border bg-card/30">
                     <div className="px-3 pt-3 pb-2 shrink-0">
                         <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Available Videos</p>
                         <div className="relative">
@@ -741,16 +830,17 @@ export default function EPGSchedulerPage() {
                             <VideoItem key={v.id} video={v} onAdd={addVideo} />
                         ))}
                     </div>
-                </div>
+                </div>}
 
                 {/* ── RIGHT: Schedule ── */}
                 <div className="flex-1 flex flex-col overflow-hidden">
                     {/* Right header */}
                     <div className="px-4 pt-3 pb-2 shrink-0 flex items-center justify-between">
-                        <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-                            Scheduled Programs
-                        </p>
-                        {items.length > 0 && (
+                        <div>
+                            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">{isExternal ? "Program Guide" : "Scheduled Programs"}</p>
+                            {isExternal && <p className="mt-1 text-sm font-medium text-foreground">{format(localDatetimeToDate(scheduleStart), "EEEE, MMMM d, yyyy")}</p>}
+                        </div>
+                        {canEditSchedule && items.length > 0 && (
                             <button
                                 onClick={() => setConfirmClear(true)}
                                 disabled={saving || loadingExisting}
@@ -763,24 +853,25 @@ export default function EPGSchedulerPage() {
 
                     <div className="flex-1 overflow-y-auto scrollbar-themed px-3 pb-4">
                         {/* Empty state */}
-                        {items.length === 0 && (
+                        {loadingExisting && isExternal && <div role="status" className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground"><Loader2 size={16} className="animate-spin" />Loading programs...</div>}
+                        {items.length === 0 && !(loadingExisting && isExternal) && (
                             <div className="h-full flex flex-col items-center justify-center text-center py-16">
                                 <div className="w-16 h-16 rounded-xl bg-secondary flex items-center justify-center mb-4">
                                     <CalendarDays size={28} className="text-muted-foreground/30" />
                                 </div>
                                 <p className="font-medium text-muted-foreground">No programs scheduled</p>
-                                <p className="text-sm text-muted-foreground/60 mt-1 max-w-xs">
+                                {canEditSchedule ? <><p className="text-sm text-muted-foreground/60 mt-1 max-w-xs">
                                     Click a video on the left to add it. The first video will start at{" "}
                                     <span className="font-mono text-foreground/70">{formatTime(localDatetimeToDate(scheduleStart))}</span>.
                                 </p>
                                 <div className="flex items-center gap-1.5 mt-4 text-xs text-muted-foreground/50">
                                     <ChevronRight size={12} /> Select videos from the left panel
-                                </div>
+                                </div></> : <p className="text-sm text-muted-foreground/60 mt-1">Import XMLTV to add programs for this channel.</p>}
                             </div>
                         )}
 
                         {/* Program list */}
-                        {items.length > 0 && (
+                        {canEditSchedule && items.length > 0 && (
                             <DndContext
                                 sensors={sensors}
                                 collisionDetection={closestCenter}
@@ -806,8 +897,38 @@ export default function EPGSchedulerPage() {
                             </DndContext>
                         )}
 
+                        {!canEditSchedule && items.length > 0 && !(loadingExisting && isExternal) && (
+                            <div className="mx-auto w-full divide-y divide-border border-y border-border">
+                                {items.map((item) => {
+                                    const start = item.start_time ? parseISO(item.start_time) : null;
+                                    const end = item.end_time ? parseISO(item.end_time) : null;
+                                    const isNow = !!start && !!end && start.getTime() <= currentTime && currentTime < end.getTime();
+                                    const progress = isNow && start && end ? Math.min(100, Math.max(0, ((currentTime - start.getTime()) / (end.getTime() - start.getTime())) * 100)) : 0;
+                                    return <div key={item.tempId} className={`grid grid-cols-[4.5rem_minmax(0,1fr)] gap-3 px-2 py-4 sm:grid-cols-[6rem_minmax(0,1fr)] sm:gap-5 sm:px-4 ${isNow ? "bg-primary/5" : ""}`}>
+                                        <div className="pt-0.5 text-right tabular-nums">
+                                            <p className={`text-sm font-semibold ${isNow ? "text-primary" : "text-foreground"}`}>{start ? formatTime(start) : "--:--"}</p>
+                                            <p className="mt-1 text-xs text-muted-foreground">{end ? formatTime(end) : "--:--"}</p>
+                                        </div>
+                                        <div className="min-w-0 border-l border-border pl-4 sm:pl-5">
+                                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                                                <h3 className="min-w-0 break-words text-sm font-semibold text-foreground">{item.title}</h3>
+                                                {isNow && <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-primary"><span className="h-1.5 w-1.5 rounded-full bg-primary" />On now</span>}
+                                            </div>
+                                            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+                                                <span>{formatDuration(item.duration_minutes)}</span>
+                                                {item.category && <><span aria-hidden="true">·</span><span>{item.category}</span></>}
+                                                {item.rating && <><span aria-hidden="true">·</span><span>{item.rating}</span></>}
+                                            </div>
+                                            {item.description && <p className="mt-2 max-w-3xl whitespace-pre-line break-words text-sm leading-relaxed text-muted-foreground">{item.description}</p>}
+                                            {isNow && <div className="mt-3 h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-muted-foreground/30" role="progressbar" aria-label={`${item.title} progress`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(progress)}><div className="h-full bg-primary" style={{ width: `${progress}%` }} /></div>}
+                                        </div>
+                                    </div>;
+                                })}
+                            </div>
+                        )}
+
                         {/* End time footer */}
-                        {scheduleEnd && (
+                        {canEditSchedule && scheduleEnd && (
                             <div className="mt-3 px-3 py-2.5 rounded-lg border border-dashed border-border text-xs text-muted-foreground flex items-center gap-2">
                                 <Clock size={12} />
                                 Schedule ends at <span className="font-mono font-medium text-foreground">{formatTime(scheduleEnd)}</span>
@@ -857,7 +978,10 @@ export default function EPGSchedulerPage() {
             {showImport && (
                 <XMLTVImportModal
                     channelId={channelId}
-                    onImported={() => loadExistingSchedule(false)}
+                    onImported={(url) => {
+                        if (url) setChannel((current) => current ? { ...current, epg_url: url } : current);
+                        void loadExistingSchedule(false);
+                    }}
                     onClose={() => setShowImport(false)}
                 />
             )}

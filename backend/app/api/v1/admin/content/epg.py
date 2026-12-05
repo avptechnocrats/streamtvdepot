@@ -11,18 +11,22 @@ POST   /epg/{channel_id}/programs                 Create a single program
 PUT    /epg/programs/{program_id}                 Update a program
 DELETE /epg/programs/{program_id}                 Delete a program
 POST   /epg/{channel_id}/programs/reorder         Bulk sort-order update (drag-drop)
-POST   /epg/{channel_id}/import                   Import programs from an XMLTV feed (XML upload)
+POST   /epg/{channel_id}/import                   Import XMLTV via file upload or public URL
 """
 from __future__ import annotations
 
+import asyncio
+import ipaddress
+import socket
 import uuid
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from typing import Annotated
 from xml.etree import ElementTree as ET
 
-from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, UploadFile, status
-from sqlalchemy import delete, select
+import httpx
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Query, UploadFile, status
+from sqlalchemy import and_, delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
@@ -38,6 +42,48 @@ from app.schemas.client.content import (
 )
 
 router = APIRouter()
+
+_XMLTV_MAX_BYTES = 10 * 1024 * 1024
+
+
+async def _fetch_xmltv_url(url: str) -> bytes:
+    try:
+        async with asyncio.timeout(30):
+            async with httpx.AsyncClient(timeout=15, trust_env=False) as client:
+                for redirect in range(6):
+                    target = httpx.URL(url)
+                    if target.scheme not in {"http", "https"} or not target.host or target.userinfo:
+                        raise HTTPException(status_code=422, detail="Use a public HTTP or HTTPS XMLTV URL without embedded credentials")
+                    port = target.port or (443 if target.scheme == "https" else 80)
+                    addresses = await asyncio.get_running_loop().getaddrinfo(
+                        target.host, port, type=socket.SOCK_STREAM,
+                    )
+                    if not addresses or any(not ipaddress.ip_address(address[4][0]).is_global for address in addresses):
+                        raise HTTPException(status_code=422, detail="XMLTV URL must resolve to a public internet address")
+                    pinned_url = target.copy_with(host=addresses[0][4][0])
+                    async with client.stream(
+                        "GET", pinned_url,
+                        headers={"Host": target.netloc.decode("ascii"), "Accept": "application/xml, text/xml, */*"},
+                        extensions={"sni_hostname": target.host},
+                    ) as response:
+                        if response.is_redirect:
+                            location = response.headers.get("location")
+                            if not location or redirect == 5:
+                                raise HTTPException(status_code=422, detail="XMLTV URL has too many or invalid redirects")
+                            url = str(target.join(location))
+                            continue
+                        response.raise_for_status()
+                        content = bytearray()
+                        async for chunk in response.aiter_bytes():
+                            content.extend(chunk)
+                            if len(content) > _XMLTV_MAX_BYTES:
+                                raise HTTPException(status_code=413, detail="XMLTV feed too large (max 10 MB)")
+                        return bytes(content)
+    except (httpx.InvalidURL, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="Invalid XMLTV URL") from exc
+    except (httpx.HTTPError, OSError, TimeoutError) as exc:
+        raise HTTPException(status_code=422, detail="Unable to download XMLTV feed. Check the URL and try again.") from exc
+    raise HTTPException(status_code=422, detail="Unable to download XMLTV feed")
 
 
 # ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -81,6 +127,28 @@ async def _get_program_or_404(
     if program is None:
         raise HTTPException(status_code=404, detail="EPG program not found")
     return program
+
+
+def _build_epg_programs(
+    programmes: list[dict], channel_id: uuid.UUID, client_id: uuid.UUID,
+) -> list[EPGProgram]:
+    return [
+        EPGProgram(
+            client_id=client_id,
+            channel_id=channel_id,
+            video_id=None,
+            title=programme["title"],
+            description=programme["description"],
+            start_time=programme["start_time"],
+            end_time=programme["end_time"],
+            duration_minutes=programme["duration_minutes"],
+            category=programme["category"],
+            rating=programme["rating"],
+            thumbnail_url=None,
+            sort_order=index,
+        )
+        for index, programme in enumerate(programmes)
+    ]
 
 
 async def _resolve_video_id_or_422(
@@ -186,16 +254,37 @@ def _parse_xmltv(xml_bytes: bytes) -> list[dict]:
 
 # ─── Endpoints ────────────────────────────────────────────────────────────────
 
+@router.get("/availability", response_model=list[uuid.UUID])
+async def list_epg_availability(
+    db: AsyncSession = Depends(get_db),
+    admin=Depends(get_current_client_admin),
+):
+    result = await db.execute(
+        select(EPGProgram.channel_id)
+        .join(LiveStream, LiveStream.id == EPGProgram.channel_id)
+        .where(
+            EPGProgram.client_id == admin._client_id,
+            LiveStream.client_id == admin._client_id,
+            LiveStream.source == "external",
+        )
+        .distinct()
+    )
+    return list(result.scalars().all())
+
+
 @router.get("/channels", response_model=list[dict])
 async def list_epg_channels(
     db: AsyncSession = Depends(get_db),
     admin=Depends(get_current_client_admin),
 ):
-    """Return all RTMP and SRT channels that can have an EPG schedule."""
+    """Return internal channels and external channels with a saved XMLTV feed."""
     result = await db.execute(
         select(LiveStream).where(
             LiveStream.client_id == admin._client_id,
-            LiveStream.source.in_(["rtmp", "srt"]),
+            or_(
+                LiveStream.source.in_(["rtmp", "srt"]),
+                and_(LiveStream.source == "external", LiveStream.epg_url.is_not(None)),
+            ),
         ).order_by(LiveStream.title)
     )
     channels = result.scalars().all()
@@ -205,6 +294,7 @@ async def list_epg_channels(
             "title": c.title,
             "slug": c.slug,
             "source": c.source,
+            "epg_url": c.epg_url,
             "is_live": c.is_live,
             "stream_status": c.stream_status,
             "thumbnails": c.thumbnails,
@@ -369,30 +459,49 @@ async def reorder_programs(
 @router.post("/{channel_id}/import", response_model=EPGImportResult, status_code=status.HTTP_200_OK)
 async def import_xmltv(
     channel_id: uuid.UUID,
-    file: UploadFile = File(..., description="XMLTV-format XML file"),
+    file: UploadFile | None = File(None, description="XMLTV-format XML file"),
+    url: str | None = Form(None, description="Public HTTP(S) XMLTV feed URL"),
     replace: bool = Query(False, description="When true, delete all existing programs for this channel before importing"),
     db: AsyncSession = Depends(get_db),
     admin=Depends(get_current_client_admin),
 ):
     """
-    Import EPG programs from an XMLTV XML file.
+    Import EPG programs from exactly one multipart file or public HTTP(S) URL.
 
+    - URL downloads are limited to 10 MB and 30 seconds; private addresses are blocked.
     - Parses <programme> elements from the XML.
-    - If replace=true, clears existing programs first.
+    - If replace=true, clears existing programs only after validating the feed.
     - Imports all valid programmes regardless of the XMLTV channel id attribute
       (since you selected the target channel explicitly in the UI).
     """
-    await _get_channel_or_404(channel_id, admin._client_id, db)
+    channel = await _get_channel_or_404(channel_id, admin._client_id, db)
 
-    # Validate content-type loosely
-    if file.content_type and "xml" not in file.content_type and "text" not in file.content_type:
-        raise HTTPException(status_code=422, detail="File must be an XML document")
-
-    xml_bytes = await file.read()
-    if len(xml_bytes) > 10 * 1024 * 1024:  # 10 MB limit
-        raise HTTPException(status_code=413, detail="File too large (max 10 MB)")
+    url = url.strip() if url else None
+    if (file is None) == (not url):
+        raise HTTPException(status_code=422, detail="Provide either an XMLTV file or URL, not both")
+    if file is not None:
+        if file.content_type and "xml" not in file.content_type and "text" not in file.content_type:
+            raise HTTPException(status_code=422, detail="File must be an XML document")
+        xml_bytes = await file.read(_XMLTV_MAX_BYTES + 1)
+        if len(xml_bytes) > _XMLTV_MAX_BYTES:
+            raise HTTPException(status_code=413, detail="File too large (max 10 MB)")
+    else:
+        assert url is not None
+        xml_bytes = await _fetch_xmltv_url(url)
 
     programmes = _parse_xmltv(xml_bytes)
+    if not programmes:
+        raise HTTPException(status_code=422, detail="XMLTV feed contains no valid programmes")
+
+    result = await db.execute(
+        select(LiveStream).where(
+            LiveStream.id == channel_id,
+            LiveStream.client_id == admin._client_id,
+        ).with_for_update().execution_options(populate_existing=True)
+    )
+    channel = result.scalar_one_or_none()
+    if channel is None:
+        raise HTTPException(status_code=404, detail="Channel not found")
 
     if replace:
         await db.execute(
@@ -402,30 +511,64 @@ async def import_xmltv(
             )
         )
 
-    imported = 0
-    errors: list[str] = []
-    for idx, prog in enumerate(programmes):
-        try:
-            db.add(EPGProgram(
-                client_id=admin._client_id,
-                channel_id=channel_id,
-                video_id=None,
-                title=prog["title"],
-                description=prog["description"],
-                start_time=prog["start_time"],
-                end_time=prog["end_time"],
-                duration_minutes=prog["duration_minutes"],
-                category=prog["category"],
-                rating=prog["rating"],
-                thumbnail_url=None,
-                sort_order=idx,
-            ))
-            imported += 1
-        except Exception as exc:  # noqa: BLE001
-            errors.append(f"Row {idx + 1}: {exc}")
-
+    db.add_all(_build_epg_programs(programmes, channel_id, admin._client_id))
+    if url:
+        channel.epg_url = url
     await db.commit()
-    return EPGImportResult(imported=imported, skipped=len(programmes) - imported, errors=errors)
+    return EPGImportResult(imported=len(programmes), skipped=0, errors=[])
+
+
+async def refresh_saved_xmltv(
+    channel_id: uuid.UUID,
+    client_id: uuid.UUID,
+    db: AsyncSession,
+    *,
+    external_only: bool = False,
+):
+    channel = await _get_channel_or_404(channel_id, client_id, db)
+    if not channel.epg_url:
+        raise HTTPException(status_code=409, detail="This channel has no saved XMLTV URL")
+    if external_only and channel.source != "external":
+        raise HTTPException(status_code=409, detail="This channel is no longer an external feed")
+
+    feed_url = channel.epg_url
+    xml_bytes = await _fetch_xmltv_url(feed_url)
+    programmes = _parse_xmltv(xml_bytes)
+    if not programmes:
+        raise HTTPException(status_code=422, detail="XMLTV feed contains no valid programmes; existing guide was kept")
+
+    try:
+        result = await db.execute(
+            select(LiveStream).where(
+                LiveStream.id == channel_id,
+                LiveStream.client_id == client_id,
+            ).with_for_update().execution_options(populate_existing=True)
+        )
+        current = result.scalar_one_or_none()
+        if current is None or current.epg_url != feed_url or (external_only and current.source != "external"):
+            raise HTTPException(status_code=409, detail="Channel or XMLTV URL changed during refresh; existing guide was kept")
+        await db.execute(
+            delete(EPGProgram).where(
+                EPGProgram.channel_id == channel_id,
+                EPGProgram.client_id == client_id,
+            )
+        )
+        db.add_all(_build_epg_programs(programmes, channel_id, client_id))
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    return EPGImportResult(imported=len(programmes), skipped=0, errors=[])
+
+
+@router.post("/{channel_id}/refresh", response_model=EPGImportResult, status_code=status.HTTP_200_OK)
+async def refresh_xmltv(
+    channel_id: uuid.UUID,
+    db: AsyncSession = Depends(get_db),
+    admin=Depends(get_current_client_admin),
+):
+    """Refresh a channel's stored XMLTV feed, replacing its schedule atomically."""
+    return await refresh_saved_xmltv(channel_id, admin._client_id, db)
 
 
 @router.post("/{channel_id}/schedule", response_model=list[EPGProgramOut], status_code=status.HTTP_200_OK)

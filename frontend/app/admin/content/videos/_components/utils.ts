@@ -15,6 +15,25 @@ export function stripQuery(url: string): string {
     }
 }
 
+export function removeUnresolvedPlayerParams(value: string): string {
+    try {
+        new URL(value);
+        const queryStart = value.indexOf("?");
+        const fragmentStart = value.indexOf("#");
+        if (queryStart < 0 || (fragmentStart >= 0 && queryStart > fragmentStart)) return value;
+        const query = value.slice(queryStart + 1, fragmentStart < 0 ? undefined : fragmentStart);
+        const params = query.split("&");
+        const filtered = params.filter((param) => {
+            const paramValue = new URLSearchParams(param).values().next().value ?? "";
+            return !paramValue.toLowerCase().includes("to_be_inserted_by_player");
+        });
+        if (filtered.length === params.length) return value;
+        return value.slice(0, queryStart) + (filtered.length ? `?${filtered.join("&")}` : "") + (fragmentStart < 0 ? "" : value.slice(fragmentStart));
+    } catch {
+        return value;
+    }
+}
+
 /** Shared helper - replicates how duration seconds → HH:MM:SS */
 export function fmtDuration(seconds: number | null): string {
     if (!seconds) return "—";

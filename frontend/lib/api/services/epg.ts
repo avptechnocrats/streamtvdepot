@@ -4,22 +4,11 @@
 
 import apiClient from "../client";
 import { ENDPOINTS } from "../endpoints";
+import { listLiveTvChannels, type LiveTvChannelOut } from "./live-tv";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-export interface EPGChannelSummary {
-    id: string;
-    title: string;
-    slug: string;
-    source: "rtmp" | "srt";
-    is_live: boolean;
-    stream_status: "idle" | "live" | "error";
-    thumbnails: {
-        banner: string | null;
-        portrait: string | null;
-        wide: string | null;
-    };
-}
+export type EPGChannelSummary = LiveTvChannelOut;
 
 export interface EPGProgramOut {
     id: string;
@@ -95,9 +84,20 @@ export interface EPGScheduleSave {
 
 // ─── Service Functions ────────────────────────────────────────────────────────
 
-/** List all RTMP/SRT channels available for EPG scheduling. */
-export async function listEPGChannels(): Promise<EPGChannelSummary[]> {
-    const res = await apiClient.get<EPGChannelSummary[]>(ENDPOINTS.admin.epgChannels);
+/** List all live TV channels available for EPG management. */
+export async function listEPGChannels(search?: string): Promise<EPGChannelSummary[]> {
+    const channels: EPGChannelSummary[] = [];
+    const pageSize = 100;
+    for (let page = 1; ; page++) {
+        const batch = await listLiveTvChannels({ search: search?.trim() || undefined, page, page_size: pageSize });
+        channels.push(...batch);
+        if (batch.length < pageSize) return channels;
+    }
+}
+
+/** List external channels that have saved EPG programmes. */
+export async function listEPGAvailability(): Promise<string[]> {
+    const res = await apiClient.get<string[]>(ENDPOINTS.admin.epgAvailability);
     return res.data;
 }
 
@@ -154,16 +154,17 @@ export async function reorderEPGPrograms(
 }
 
 /**
- * Import programs from an XMLTV XML file.
+ * Import programs from an XMLTV file or public HTTP(S) URL.
  * @param replace - when true, existing programs for the channel are cleared first
  */
 export async function importEPGXMLTV(
     channelId: string,
-    file: File,
+    source: File | string,
     replace = false,
 ): Promise<EPGImportResult> {
     const form = new FormData();
-    form.append("file", file);
+    if (typeof source === "string") form.append("url", source.trim());
+    else form.append("file", source);
     const res = await apiClient.post<EPGImportResult>(
         ENDPOINTS.admin.epgImport(channelId),
         form,
@@ -172,6 +173,12 @@ export async function importEPGXMLTV(
             headers: { "Content-Type": "multipart/form-data" },
         },
     );
+    return res.data;
+}
+
+/** Refresh a channel's saved XMLTV feed and replace its current guide. */
+export async function refreshEPGXMLTV(channelId: string): Promise<EPGImportResult> {
+    const res = await apiClient.post<EPGImportResult>(ENDPOINTS.admin.epgRefresh(channelId));
     return res.data;
 }
 

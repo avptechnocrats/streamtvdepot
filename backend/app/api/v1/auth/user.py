@@ -29,7 +29,7 @@ from app.core.signup_protection import (
 )
 from app.core.database import get_db
 from app.core.dependencies import get_current_end_user
-from app.core.email_templates import generate_professional_email_html
+from app.core.email_templates import generate_professional_email_html, generate_sign_in_code_email_html
 from app.core.end_user_avatar import load_avatar_asset_map, resolve_avatar_asset, serialize_end_user
 from app.core.security import (
     create_access_token,
@@ -222,11 +222,21 @@ async def _deliver_login_challenge(db: AsyncSession, cache: Redis, client: Clien
         except httpx.HTTPError as error:
             logger.warning("Twilio login verification request failed for tenant %s: %s", client.id, type(error).__name__)
 
+    company_name = str((client.site_config or {}).get("site_title") or client.name or client.slug or "StreamTVDepot")
+    recipient_name = user.full_name or "there"
+    body_text = (
+        f"Hi {recipient_name},\n\nUse this code to sign in to {company_name}: {otp}\n\n"
+        "This code expires in 10 minutes. Do not share it with anyone.\n\n"
+        "If you did not request this code, you can safely ignore this email."
+    )
     try:
+        logo_url = await get_client_logo_url(db, client.id)
+        footer_text = await get_client_footer_text(client.site_config or {})
         sent = await asyncio.wait_for(send_system_email(
             db, event_key="end_user_login_otp", to_email=user.email, to_name=user.full_name,
             subject="Your sign-in verification code",
-            body_text=f"Your sign-in verification code is {otp}. It expires in 10 minutes. If you did not request it, ignore this email.",
+            body_text=body_text,
+            body_html=generate_sign_in_code_email_html(company_name, recipient_name, otp, logo_url, footer_text),
             client_id=client.id,
         ), timeout=30)
     except TimeoutError:
@@ -236,6 +246,10 @@ async def _deliver_login_challenge(db: AsyncSession, cache: Redis, client: Clien
         if phone_login:
             return LoginChallengeResponse(challenge_id=challenge_id, phone_required=True, message=message)
         raise HTTPException(status_code=503, detail="Verification is temporarily unavailable. Contact support.")
+
+    if not phone_login:
+        destination = "your email and phone" if sent and sms_sent else "your email" if sent else "your phone"
+        message = f"We sent a verification code to {destination}. Enter the code below to sign in."
 
     challenge = {
         "user_id": str(user.id), "email": user.email, "phone": user.phone,

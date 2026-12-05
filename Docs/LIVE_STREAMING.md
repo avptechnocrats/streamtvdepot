@@ -30,6 +30,10 @@ StreamTVDepot supports two types of live channels:
 | `external` | Admin pastes an existing M3U8 HLS URL (from a CDN, encoder cloud, etc.) |
 | `rtmp` | The platform generates a unique stream key. Broadcaster pushes RTMP from OBS → StreamTVDepot RTMP server → FFmpeg transcodes → HLS segments served to viewers |
 
+### External EPG refresh
+
+External channels with a saved XMLTV URL are refreshed at 00:00, 06:00, 12:00, and 18:00 UTC, including inactive channels. The admin can also refresh a channel manually from its EPG page. A successful refresh replaces that channel's saved programs; a failed download, invalid or empty feed, or changed URL leaves its existing guide intact. Failures for individual channels do not stop the remaining channels and are recorded in the server logs and SuperAdmin Job Scheduler history. The `external_epg_refresh` job can also be triggered from Job Scheduler.
+
 For `rtmp` channels the full pipeline is:
 
 ```
