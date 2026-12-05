@@ -287,14 +287,18 @@ export default function EpgGuide({ channels, embedded = false }: EpgGuideProps) 
     // Fetch EPG for all channels in parallel
     const epgQueries = useQueries({
         queries: channels.map((ch) => ({
-            queryKey: ["epg", ch.id, dateKey],
-            queryFn: () => getChannelEpg(ch.id, dateKey, 1),
+            queryKey: ["epg", ch.id, dateKey, 2],
+            queryFn: () => getChannelEpg(ch.id, dateKey, 2),
             staleTime: 5 * 60_000,
             retry: 1,
         })),
     });
 
     const isLoading = epgQueries.some((q) => q.isLoading);
+    const guideChannels = channels.flatMap((channel, index) => {
+        const programs = epgQueries[index]?.data?.programs ?? [];
+        return channel.source === "external" && programs.length === 0 ? [] : [{ channel, programs }];
+    });
 
     function shiftWindow(hours: number) {
         setWindowStart((prev) => {
@@ -428,10 +432,10 @@ export default function EpgGuide({ channels, embedded = false }: EpgGuideProps) 
 
                 {/* Channel rows */}
                 <div className="relative">
-                    {channels.length === 0 ? (
+                    {guideChannels.length === 0 ? (
                         <div className="flex flex-col items-center justify-center py-16 text-muted-foreground gap-3">
                             <Tv size={40} className="opacity-30" />
-                            <p className="text-sm">No channels available</p>
+                            <p className="text-sm">{isLoading ? "Loading TV guide..." : epgQueries.some((query) => query.isError) ? "Unable to load TV guide" : "No channels with EPG available for this period"}</p>
                         </div>
                     ) : (
                         <div
@@ -455,13 +459,11 @@ export default function EpgGuide({ channels, embedded = false }: EpgGuideProps) 
                                     position: "relative",
                                 }}
                             >
-                                {channels.map((ch, idx) => {
-                                    const epgData = epgQueries[idx]?.data;
-                                    const programs = epgData?.programs ?? [];
+                                {guideChannels.map(({ channel, programs }) => {
                                     return (
                                         <ChannelRow
-                                            key={ch.id}
-                                            channel={ch}
+                                            key={channel.id}
+                                            channel={channel}
                                             programs={programs}
                                             windowStartMs={windowStartMs}
                                             windowEndMs={windowEndMs}

@@ -423,7 +423,7 @@ function TVShowsContent({
         ?? playableChannels[0]
         ?? regionChannels[0]
         ?? channels[0];
-    const liveChannels = channels.filter((channel) => channel.source === "rtmp" || channel.source === "srt");
+    const guideChannels = channels.filter((channel) => channel.source === "rtmp" || channel.source === "srt" || channel.source === "external");
     const ppvEvent = ppvEvents.find((event) => event.is_live) ?? ppvEvents[0];
 
     if (!selected) return <main className="pt-16"><ManagedBannerSlot page="/tv-shows" position="top" /><div className="flex min-h-[55vh] flex-col items-center justify-center gap-3 text-muted-foreground"><Tv size={44} className="opacity-40" /><p>No TV channels available yet.</p></div><ManagedBannerSlot page="/tv-shows" position="middle_1" /><ManagedBannerSlot page="/tv-shows" position="middle_2" /><ManagedBannerSlot page="/tv-shows" position="bottom" /></main>;
@@ -465,7 +465,7 @@ function TVShowsContent({
                 </section>
 
                 <ManagedBannerSlot page="/tv-shows" position="middle_1" inset />
-                {liveChannels.length > 0 && <EpgGuide channels={liveChannels} embedded />}
+                {guideChannels.length > 0 && <EpgGuide channels={guideChannels} embedded />}
                 <ManagedBannerSlot page="/tv-shows" position="middle_2" inset />
                 {ppvEvent && <PpvBanner event={ppvEvent} />}
             </div>
