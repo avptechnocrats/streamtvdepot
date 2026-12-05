@@ -510,6 +510,7 @@ class LiveStream(Base, UUIDMixin, TimestampMixin, ContentTagMixin):
     language: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
     source: Mapped[str] = mapped_column(String(20), nullable=False, default="external")
     stream_url: Mapped[str | None] = mapped_column(Text)  # HLS playback URL (external) or auto-generated HLS URL (rtmp)
+    epg_url: Mapped[str | None] = mapped_column(Text)
     stream_key: Mapped[str | None] = mapped_column(String(255))
     # RTMP-specific fields (auto-populated when source == "rtmp")
     rtmp_key: Mapped[str | None] = mapped_column(String(255), unique=True, index=True)

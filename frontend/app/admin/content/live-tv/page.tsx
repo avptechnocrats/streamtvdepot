@@ -1,16 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { Plus, Search, Tv2, AlertTriangle, CheckCircle2 } from "lucide-react";
+import { Plus, Search, Tv2, AlertTriangle, CheckCircle2, Radio, Globe } from "lucide-react";
 import { listLiveTvChannels, deleteLiveTvChannel, type LiveTvChannelOut } from "@/lib/api";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { LiveTvCard } from "./_components/LiveTvCard";
+import { ImportChannelsDialog } from "./_components/ImportChannelsDialog";
 
 export default function LiveTvPage() {
     const [channels, setChannels] = useState<LiveTvChannelOut[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [search, setSearch] = useState("");
+    const [source, setSource] = useState("rtmp");
+    const requestRef = useRef(0);
     const [confirmDelete, setConfirmDelete] = useState<LiveTvChannelOut | null>(null);
     const [toastMsg, setToastMsg] = useState<{ text: string; ok: boolean } | null>(null);
 
@@ -20,20 +24,34 @@ export default function LiveTvPage() {
     }
 
     const fetchChannels = useCallback(async () => {
+        const requestId = ++requestRef.current;
         setLoading(true);
         setError(null);
         try {
-            setChannels(await listLiveTvChannels({ search: search || undefined }));
+            const results: LiveTvChannelOut[] = [];
+            for (let page = 1; ; page++) {
+                const batch = await listLiveTvChannels({ search: search || undefined, page, page_size: 100 });
+                if (requestId !== requestRef.current) return;
+                results.push(...batch);
+                if (batch.length < 100) break;
+            }
+            setChannels(results);
         } catch (err: unknown) {
-            setError(err instanceof Error ? err.message : "Failed to load channels");
+            if (requestId === requestRef.current) setError(err instanceof Error ? err.message : "Failed to load channels");
         } finally {
-            setLoading(false);
+            if (requestId === requestRef.current) setLoading(false);
         }
     }, [search]);
 
     useEffect(() => {
         fetchChannels();
     }, [fetchChannels]);
+
+    useEffect(() => {
+        if (new URLSearchParams(window.location.search).get("tab") === "external") {
+            setSource("external");
+        }
+    }, []);
 
     const handleDeleteConfirm = async () => {
         if (!confirmDelete) return;
@@ -48,6 +66,8 @@ export default function LiveTvPage() {
         }
     };
 
+    const filteredChannels = channels.filter((channel) => channel.source === source);
+
     return (
         <div className="p-6 space-y-6">
             {/* Header */}
@@ -56,20 +76,29 @@ export default function LiveTvPage() {
                     <h1 className="text-xl font-bold text-foreground">Live TV</h1>
                     <p className="text-sm text-muted-foreground mt-0.5">Manage your live TV channels</p>
                 </div>
-                <Link
-                    href="/admin/content/live-tv/new"
-                    className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:brightness-110 transition-all"
-                >
-                    <Plus size={16} /> Add Channel
-                </Link>
+                <div className="flex flex-wrap items-center gap-2">
+                    <ImportChannelsDialog onImported={() => { setSource("external"); void fetchChannels(); }} />
+                    <Link
+                        href="/admin/content/live-tv/new"
+                        className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:brightness-110 transition-all"
+                    >
+                        <Plus size={16} /> Add Channel
+                    </Link>
+                </div>
             </div>
 
+            <Tabs value={source} onValueChange={setSource} className="space-y-4">
             {/* Search */}
             <div className="flex items-center gap-4 flex-wrap border-b border-border pb-4">
+                <TabsList aria-label="Channel source">
+                    <TabsTrigger value="rtmp" className="gap-1.5"><Radio size={15} className="text-blue-600 dark:text-blue-400" aria-hidden="true" />RTMP</TabsTrigger>
+                    <TabsTrigger value="external" className="gap-1.5"><Globe size={15} className="text-amber-700 dark:text-amber-400" aria-hidden="true" />HLS</TabsTrigger>
+                </TabsList>
                 <div className="relative ml-auto">
                     <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
                     <input
                         type="search"
+                        aria-label="Search channels"
                         placeholder="Search channels…"
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
@@ -78,6 +107,7 @@ export default function LiveTvPage() {
                 </div>
             </div>
 
+            <TabsContent value={source}>
             {/* Error */}
             {error && (
                 <div className="flex items-center gap-2 rounded-lg px-4 py-3 text-sm text-red-300 border border-red-500/20 bg-red-500/8">
@@ -98,16 +128,16 @@ export default function LiveTvPage() {
                             </div>
                         </div>
                     ))
-                    : channels.length === 0
+                    : filteredChannels.length === 0
                         ? (
                             <div className="col-span-full py-16 flex flex-col border border-border rounded-xl bg-card items-center gap-3 text-muted-foreground">
                                 <div className="rounded-xl bg-secondary p-4">
                                     <Tv2 size={40} className="opacity-20" />
                                 </div>
-                                <p className="text-sm">No channels found</p>
+                                <p className="text-sm">No {source === "rtmp" ? "RTMP" : "HLS"} channels found</p>
                             </div>
                         )
-                        : channels.map((channel) => (
+                        : filteredChannels.map((channel) => (
                             <LiveTvCard
                                 key={channel.id}
                                 channel={channel}
@@ -120,6 +150,8 @@ export default function LiveTvPage() {
                             />
                         ))}
             </div>
+            </TabsContent>
+            </Tabs>
 
             {/* Delete confirm dialog */}
             {confirmDelete && (

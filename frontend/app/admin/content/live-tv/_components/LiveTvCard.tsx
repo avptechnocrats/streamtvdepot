@@ -308,7 +308,7 @@ export function LiveTvCard({ channel, onDelete, onUpdate }: LiveTvCardProps) {
         {/* ── Card ─────────────────────────────────────────────────────── */}
         <div className="group flex h-full flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-sm transition-all hover:-translate-y-0.5 hover:border-primary/30 hover:shadow-lg">
             {/* Thumbnail */}
-            <div className="relative aspect-video overflow-hidden bg-gradient-to-br from-muted/70 to-muted/20">
+            <div className="relative overflow-hidden bg-gradient-to-br from-muted/70 to-muted/20">
                 {thumb ? (
                     <>
                         {!imgLoaded && <div className="absolute inset-0 bg-muted animate-pulse" />}
@@ -321,15 +321,15 @@ export function LiveTvCard({ channel, onDelete, onUpdate }: LiveTvCardProps) {
                         />
                     </>
                 ) : (
-                    <div className="w-full h-full flex items-center justify-center">
+                    <div className="aspect-video w-full flex items-center justify-center">
                         <Tv2 size={36} className="text-muted-foreground/20" />
                     </div>
                 )}
                 <div className="pointer-events-none absolute inset-x-0 top-0 h-16 bg-gradient-to-b from-black/40 to-transparent" />
-                <span className={`absolute left-3 top-3 flex items-center gap-1.5 rounded-md px-2 py-1 text-[10px] font-bold uppercase tracking-wider backdrop-blur-sm ${isLive ? "bg-red-600 text-white shadow-sm" : "bg-black/50 text-white/80"}`}>
+                {channel.source !== "external" && <span className={`absolute left-3 top-3 flex items-center gap-1.5 rounded-md px-2 py-1 text-[10px] font-bold uppercase tracking-wider backdrop-blur-sm ${isLive ? "bg-red-600 text-white shadow-sm" : "bg-black/50 text-white/80"}`}>
                     <span className={`h-1.5 w-1.5 rounded-full ${isLive ? "animate-pulse bg-white" : "bg-white/60"}`} />
                     {isLive ? "Live" : "Offline"}
-                </span>
+                </span>}
                 <span className={`absolute right-3 top-3 rounded-md px-2 py-1 text-[10px] font-semibold backdrop-blur-sm ${channel.is_active ? "bg-emerald-500/90 text-white" : "bg-black/50 text-white/80"}`}>
                     {channel.is_active ? "Active" : "Inactive"}
                 </span>

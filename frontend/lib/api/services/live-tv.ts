@@ -80,6 +80,8 @@ export interface LiveTvChannelOut {
     source: LiveTvSource;
     /** HLS playback URL — admin-supplied for external; auto-generated for rtmp */
     stream_url: string | null;
+    /** XMLTV feed URL used to refresh this channel's EPG. */
+    epg_url?: string | null;
     /** RTMP stream key (source=rtmp only) */
     rtmp_key: string | null;
     /** Full RTMP ingest URL e.g. rtmp://139.59.95.221/live — computed server-side */
@@ -118,6 +120,7 @@ export interface LiveTvChannelCreate {
     language?: string[];
     source: LiveTvSource;
     stream_url?: string | null;
+    epg_url?: string | null;
     thumbnails: LiveTvThumbnails;
     is_active?: boolean;
     is_featured?: boolean;

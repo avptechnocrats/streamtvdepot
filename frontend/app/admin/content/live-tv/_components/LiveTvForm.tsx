@@ -308,6 +308,7 @@ export function LiveTvForm({ mode, channelId, defaultValues }: LiveTvFormProps) 
 
     const titleValue = watch("title");
     const source = watch("source");
+    const streamUrl = watch("stream_url");
     const blockedCountries = watch("geo_fencing.blocked_countries");
     const accessType = watch("access_type");
     const pipeline = watch("pipeline");
@@ -381,7 +382,7 @@ export function LiveTvForm({ mode, channelId, defaultValues }: LiveTvFormProps) 
             } else {
                 await createLiveTvChannel(payload);
             }
-            router.push("/admin/content/live-tv");
+            router.push(data.source === "external" ? "/admin/content/live-tv?tab=external" : "/admin/content/live-tv");
         } catch (err: unknown) {
             setError("root", { message: err instanceof Error ? err.message : "Failed to save channel" });
         }
@@ -516,8 +517,15 @@ export function LiveTvForm({ mode, channelId, defaultValues }: LiveTvFormProps) 
                         {/* Stream URL — shown for external source */}
                         {source === "external" && (
                             <div className="space-y-1">
-                                <label className="block text-xs font-semibold text-muted-foreground">Stream URL (M3U8 / HLS)</label>
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <label htmlFor="live-tv-stream-url" className="block text-xs font-semibold text-muted-foreground">Stream URL (M3U8 / HLS)</label>
+                                    <span role="status" className={`flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-bold ${streamUrl?.trim() ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400" : "border-red-500/30 bg-red-500/10 text-red-600 dark:text-red-400"}`}>
+                                        <span className={`h-1.5 w-1.5 rounded-full ${streamUrl?.trim() ? "bg-emerald-500" : "bg-red-500"}`} />
+                                        {streamUrl?.trim() ? "CONFIGURED" : "MISSING"}
+                                    </span>
+                                </div>
                                 <input
+                                    id="live-tv-stream-url"
                                     {...register("stream_url")}
                                     placeholder="https://example.com/stream.m3u8"
                                     className={inputCls(!!errors.stream_url, true)}
@@ -761,10 +769,12 @@ export function LiveTvForm({ mode, channelId, defaultValues }: LiveTvFormProps) 
                         <Controller name="is_featured" control={control} render={({ field }) => (
                             <LabeledSwitch checked={field.value} onCheckedChange={field.onChange} label="Featured" description="Show in featured / hero sections" />
                         )} />
-                        <div className="border-t border-border" />
-                        <Controller name="is_live" control={control} render={({ field }) => (
-                            <LabeledSwitch checked={field.value} onCheckedChange={field.onChange} label="Live Now" description="Mark this channel as currently live" />
-                        )} />
+                        {source !== "external" && <>
+                            <div className="border-t border-border" />
+                            <Controller name="is_live" control={control} render={({ field }) => (
+                                <LabeledSwitch checked={field.value} onCheckedChange={field.onChange} label="Live Now" description="Mark this channel as currently live" />
+                            )} />
+                        </>}
                     </section>
                 </div>
             </div>
