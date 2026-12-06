@@ -19,6 +19,7 @@ import { useQueries } from "@tanstack/react-query";
 import Link from "next/link";
 
 import { getChannelEpg, type LiveTvChannelOut, type EpgProgram } from "@/lib/services";
+import { Skeleton } from "@/components/ui/skeleton";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -28,14 +29,16 @@ const MIN_PX = 4;
 const WINDOW_HOURS = 24;
 /** Fixed width of the channel name column (px) */
 const CHANNEL_COL = 160;
+const SLOT_MINUTES = 30;
+const SLOT_MS = SLOT_MINUTES * 60_000;
 
 function toMinutes(date: Date): number {
     return date.getHours() * 60 + date.getMinutes();
 }
 
-function roundDownToHour(date: Date): Date {
+function roundDownToSlot(date: Date): Date {
     const d = new Date(date);
-    d.setMinutes(0, 0, 0);
+    d.setMinutes(Math.floor(d.getMinutes() / SLOT_MINUTES) * SLOT_MINUTES, 0, 0);
     return d;
 }
 
@@ -45,6 +48,29 @@ function formatHHMM(date: Date): string {
 
 function formatDateKey(d: Date): string {
     return d.toISOString().slice(0, 10); // YYYY-MM-DD
+}
+
+function scheduleGaps(programs: EpgProgram[], windowStartMs: number, windowEndMs: number) {
+    const intervals = programs.map((program) => ({
+        start: Math.max(Date.parse(program.start_time), windowStartMs),
+        end: Math.min(Date.parse(program.end_time), windowEndMs),
+    })).filter((interval) => interval.end > interval.start).sort((first, second) => first.start - second.start);
+    const gaps: { start: number; end: number }[] = [];
+    let cursor = windowStartMs;
+    function addGap(start: number, end: number) {
+        while (start < end) {
+            const nextSlot = windowStartMs + (Math.floor((start - windowStartMs) / SLOT_MS) + 1) * SLOT_MS;
+            const gapEnd = Math.min(end, nextSlot);
+            gaps.push({ start, end: gapEnd });
+            start = gapEnd;
+        }
+    }
+    for (const interval of intervals) {
+        if (interval.start > cursor) addGap(cursor, interval.start);
+        cursor = Math.max(cursor, interval.end);
+    }
+    if (cursor < windowEndMs) addGap(cursor, windowEndMs);
+    return gaps;
 }
 
 // ─── Program pill ─────────────────────────────────────────────────────────────
@@ -127,9 +153,11 @@ interface ChannelRowProps {
     windowStartMs: number;
     windowEndMs: number;
     nowMs: number;
+    loading: boolean;
+    failed: boolean;
 }
 
-function ChannelRow({ channel, programs, windowStartMs, windowEndMs, nowMs }: ChannelRowProps) {
+function ChannelRow({ channel, programs, windowStartMs, windowEndMs, nowMs, loading, failed }: ChannelRowProps) {
     const thumb =
         channel.thumbnails.wide ||
         channel.thumbnails.portrait ||
@@ -139,19 +167,15 @@ function ChannelRow({ channel, programs, windowStartMs, windowEndMs, nowMs }: Ch
         (p) => new Date(p.start_time).getTime() <= nowMs && new Date(p.end_time).getTime() > nowMs,
     );
 
-    const hasVisiblePrograms = programs.some((p) => {
-        const s = new Date(p.start_time).getTime();
-        const e = new Date(p.end_time).getTime();
-        return Math.min(e, windowEndMs) > Math.max(s, windowStartMs);
-    });
+    const gaps = scheduleGaps(loading || failed ? [] : programs, windowStartMs, windowEndMs);
 
     return (
-        <div className="flex border-b border-border/30 hover:bg-surface-hover/30 transition-colors">
+        <div data-epg-channel={channel.id} className="flex border-b border-border/30 hover:bg-surface-hover/30 transition-colors">
             {/* Channel info cell — navigates directly to the channel page */}
             <Link
                 href={`/tv-shows/${channel.id}?play=true`}
                 onPointerDown={(event) => event.stopPropagation()}
-                className="sticky left-0 z-30 flex-shrink-0 flex items-center gap-2 border-r border-border/30 bg-card px-3 py-2 text-left hover:bg-surface-hover/50 transition-colors"
+                className="sticky left-0 z-30 flex-shrink-0 flex items-center gap-2 border-r border-border bg-secondary px-3 py-2 text-left hover:bg-muted transition-colors"
                 style={{ width: CHANNEL_COL }}
             >
                 {thumb ? (
@@ -184,19 +208,23 @@ function ChannelRow({ channel, programs, windowStartMs, windowEndMs, nowMs }: Ch
             <div
                 className="flex-1 relative overflow-hidden"
                 style={{ height: 56 }}
+                aria-busy={loading}
             >
-                {programs.length === 0 && (
-                    <div className="absolute inset-0 flex items-center px-3">
-                        <span className="text-xs text-muted-foreground italic">No schedule available</span>
+                {loading && <span role="status" className="sr-only">Loading schedule for {channel.title}</span>}
+                {gaps.map((gap) => (
+                    <div
+                        key={gap.start}
+                        data-epg-slot={loading ? "loading" : failed ? "error" : "empty"}
+                        className="absolute top-1 bottom-1 flex items-center overflow-hidden rounded border border-border/30 px-2 text-xs text-muted-foreground"
+                        style={{ left: (gap.start - windowStartMs) / 60_000 * MIN_PX, width: Math.max(0, (gap.end - gap.start) / 60_000 * MIN_PX - 2) }}
+                        title={loading ? "Loading schedule..." : failed ? "Schedule unavailable" : "No programme info"}
+                    >
+                        {loading ? <div className="w-full space-y-2" aria-hidden="true">
+                            <Skeleton className="h-2 w-4/5 bg-muted-foreground/20 motion-reduce:animate-none" />
+                            <Skeleton className="h-1.5 w-1/2 bg-muted-foreground/15 motion-reduce:animate-none" />
+                        </div> : <span className="truncate">{failed ? "Unavailable" : "No info"}</span>}
                     </div>
-                )}
-                {programs.length > 0 && !hasVisiblePrograms && (
-                    <div className="absolute inset-0 flex items-center px-3">
-                        <span className="text-xs text-muted-foreground italic">
-                            Scheduled at another time — use ‹ › to navigate
-                        </span>
-                    </div>
-                )}
+                ))}
                 {programs.map((prog) => (
                     <ProgramPill
                         key={`${prog.id}-${prog.start_time}`}
@@ -214,8 +242,8 @@ function ChannelRow({ channel, programs, windowStartMs, windowEndMs, nowMs }: Ch
 // ─── Time header ──────────────────────────────────────────────────────────────
 
 function TimeHeader({ windowStartMs, windowHours }: { windowStartMs: number; windowHours: number }) {
-    const ticks = Array.from({ length: windowHours + 1 }, (_, i) => {
-        const ms = windowStartMs + i * 3_600_000;
+    const ticks = Array.from({ length: windowHours * 60 / SLOT_MINUTES + 1 }, (_, index) => {
+        const ms = windowStartMs + index * SLOT_MS;
         return { ms, label: formatHHMM(new Date(ms)) };
     });
 
@@ -262,7 +290,7 @@ interface EpgGuideProps {
 
 export default function EpgGuide({ channels, embedded = false }: EpgGuideProps) {
     const [now, setNow] = useState(() => new Date());
-    const [windowStart, setWindowStart] = useState(() => roundDownToHour(new Date()));
+    const [windowStart, setWindowStart] = useState(() => roundDownToSlot(new Date()));
     const [isDragging, setIsDragging] = useState(false);
     const gridRef = useRef<HTMLDivElement>(null);
     const timeHeaderRef = useRef<HTMLDivElement>(null);
@@ -283,21 +311,30 @@ export default function EpgGuide({ channels, embedded = false }: EpgGuideProps) 
 
     // Derive date string from window start for EPG fetching
     const dateKey = useMemo(() => formatDateKey(windowStart), [windowStart]);
+    const queryChannels = useMemo(() => [...channels].sort((first, second) =>
+        Number(second.source === "rtmp" || second.source === "srt") - Number(first.source === "rtmp" || first.source === "srt"),
+    ), [channels]);
 
     // Fetch EPG for all channels in parallel
     const epgQueries = useQueries({
-        queries: channels.map((ch) => ({
+        queries: queryChannels.map((ch) => ({
             queryKey: ["epg", ch.id, dateKey, 2],
             queryFn: () => getChannelEpg(ch.id, dateKey, 2),
-            staleTime: 5 * 60_000,
+            staleTime: 10_000,
+            refetchInterval: 15_000,
+            refetchOnMount: "always" as const,
             retry: 1,
         })),
     });
 
     const isLoading = epgQueries.some((q) => q.isLoading);
-    const guideChannels = channels.flatMap((channel, index) => {
-        const programs = epgQueries[index]?.data?.programs ?? [];
-        return channel.source === "external" && programs.length === 0 ? [] : [{ channel, programs }];
+    const queriesByChannel = new Map(queryChannels.map((channel, index) => [channel.id, epgQueries[index]]));
+    const guideChannels = channels.flatMap((channel) => {
+        const query = queriesByChannel.get(channel.id);
+        const programs = query?.data?.programs ?? [];
+        const loading = query?.isPending ?? true;
+        const failed = query?.isError ?? false;
+        return channel.source === "external" && programs.length === 0 ? [] : [{ channel, programs, loading, failed }];
     });
 
     function shiftWindow(hours: number) {
@@ -382,7 +419,7 @@ export default function EpgGuide({ channels, embedded = false }: EpgGuideProps) 
                 <div className="flex items-center gap-2">
                     {isLoading && <RefreshCw size={14} className="text-muted-foreground animate-spin" />}
                     <button
-                        onClick={() => shiftWindow(-1)}
+                        onClick={() => shiftWindow(-0.5)}
                         className="p-1.5 rounded-md border border-border/50 text-muted-foreground hover:text-foreground hover:bg-surface-hover transition-colors"
                         aria-label="Earlier"
                     >
@@ -390,14 +427,20 @@ export default function EpgGuide({ channels, embedded = false }: EpgGuideProps) 
                     </button>
                     <button
                         onClick={() => {
-                            setWindowStart(roundDownToHour(new Date()));
+                            const current = new Date();
+                            const start = roundDownToSlot(current);
+                            setWindowStart(start);
+                            if (gridRef.current) {
+                                gridRef.current.scrollLeft = Math.max(0, (current.getTime() - start.getTime()) / 60_000 * MIN_PX - 80);
+                                if (timeHeaderRef.current) timeHeaderRef.current.scrollLeft = gridRef.current.scrollLeft;
+                            }
                         }}
                         className="px-2.5 py-1 text-xs font-medium rounded-md border border-border/50 text-muted-foreground hover:text-foreground hover:bg-surface-hover transition-colors"
                     >
                         Now
                     </button>
                     <button
-                        onClick={() => shiftWindow(1)}
+                        onClick={() => shiftWindow(0.5)}
                         className="p-1.5 rounded-md border border-border/50 text-muted-foreground hover:text-foreground hover:bg-surface-hover transition-colors"
                         aria-label="Later"
                     >
@@ -412,7 +455,7 @@ export default function EpgGuide({ channels, embedded = false }: EpgGuideProps) 
                 <div className="flex border-b border-border/50 bg-card sticky top-0 z-10">
                     {/* Empty channel name column header */}
                     <div
-                        className="flex-shrink-0 flex items-center px-3 text-xs font-medium text-muted-foreground bg-card border-r border-border/30"
+                        className="flex-shrink-0 flex items-center px-3 text-xs font-medium text-muted-foreground bg-secondary border-r border-border"
                         style={{ width: CHANNEL_COL, height: 28 }}
                     >
                         Channel
@@ -434,8 +477,12 @@ export default function EpgGuide({ channels, embedded = false }: EpgGuideProps) 
                 <div className="relative">
                     {guideChannels.length === 0 ? (
                         <div className="flex flex-col items-center justify-center py-16 text-muted-foreground gap-3">
-                            <Tv size={40} className="opacity-30" />
-                            <p className="text-sm">{isLoading ? "Loading TV guide..." : epgQueries.some((query) => query.isError) ? "Unable to load TV guide" : "No channels with EPG available for this period"}</p>
+                            {isLoading ? <div role="status" aria-label="Loading TV guide" className="w-full space-y-3 px-4">
+                                {[0, 1, 2].map((row) => <Skeleton key={row} className="h-14 w-full motion-reduce:animate-none" aria-hidden="true" />)}
+                            </div> : <>
+                                <Tv size={40} className="opacity-30" />
+                                <p className="text-sm">{epgQueries.some((query) => query.isError) ? "Unable to load TV guide" : "No channels with EPG available for this period"}</p>
+                            </>}
                         </div>
                     ) : (
                         <div
@@ -459,7 +506,7 @@ export default function EpgGuide({ channels, embedded = false }: EpgGuideProps) 
                                     position: "relative",
                                 }}
                             >
-                                {guideChannels.map(({ channel, programs }) => {
+                                {guideChannels.map(({ channel, programs, loading, failed }) => {
                                     return (
                                         <ChannelRow
                                             key={channel.id}
@@ -468,6 +515,8 @@ export default function EpgGuide({ channels, embedded = false }: EpgGuideProps) 
                                             windowStartMs={windowStartMs}
                                             windowEndMs={windowEndMs}
                                             nowMs={nowMs}
+                                            loading={loading}
+                                            failed={failed}
                                         />
                                     );
                                 })}

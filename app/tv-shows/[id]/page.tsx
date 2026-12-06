@@ -268,6 +268,7 @@ export default function ChannelDetailPage() {
         channel.thumbnails.banner ||
         channel.thumbnails.wide ||
         channel.thumbnails.portrait ||
+        channel.thumbnails.square ||
         undefined;
     const categorySlugs = channel.categories ?? [];
     const categoryLabels = categorySlugs.map(categoryLabel);
@@ -352,11 +353,13 @@ export default function ChannelDetailPage() {
                                 />
                             )
                         ) : (
-                            <div className="aspect-video flex flex-col items-center justify-center bg-black/80 gap-3">
-                                <WifiOff size={48} className="text-white/30" />
-                                <p className="text-white/50 text-sm">
+                            <div role="status" aria-live="polite" className="relative aspect-video flex flex-col items-center justify-center overflow-hidden bg-black gap-3">
+                                {poster && <img src={poster} alt="" aria-hidden="true" className="absolute inset-0 h-full w-full object-cover" />}
+                                <div className={poster ? "absolute inset-0 bg-black/40" : "absolute inset-0 bg-white/10"} />
+                                <WifiOff size={48} aria-hidden="true" className="relative text-white/80" />
+                                <p className="relative text-white/90 text-sm">
                                     {playbackError
-                                        ? "Live stream is currently unavailable"
+                                        ? "Channel currently unavailable"
                                         : "Stream not available"}
                                 </p>
                             </div>
@@ -364,14 +367,14 @@ export default function ChannelDetailPage() {
                     ) : (
                         /* Gated content — show access gate overlay */
                         <div
-                            className="aspect-video relative flex flex-col items-center justify-center gap-5"
+                            className={`aspect-video relative flex flex-col items-center justify-center gap-5 ${poster ? "" : "bg-white/10"}`}
                             style={{
                                 backgroundImage: poster ? `url(${poster})` : undefined,
                                 backgroundSize: "cover",
                                 backgroundPosition: "center",
                             }}
                         >
-                            <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" />
+                            <div className={poster ? "absolute inset-0 bg-black/70 backdrop-blur-sm" : "absolute inset-0 bg-white/5"} />
                             <div className="relative z-10 flex flex-col items-center gap-4 text-center px-6">
                                 <div className="w-16 h-16 rounded-full bg-white/10 border border-white/20 flex items-center justify-center">
                                     <Lock size={28} className="text-white/70" />
@@ -431,8 +434,8 @@ export default function ChannelDetailPage() {
                                 Subscription
                             </span>
                         )}
-                        {categoryLabels.map((category) => (
-                            <span className="px-2.5 py-1 text-[11px] font-medium bg-secondary text-muted-foreground border border-border/40 rounded-full">
+                        {categoryLabels.map((category, index) => (
+                            <span key={categorySlugs[index]} className="px-2.5 py-1 text-[11px] font-medium bg-secondary text-muted-foreground border border-border/40 rounded-full">
                                 {category}
                             </span>
                         ))}

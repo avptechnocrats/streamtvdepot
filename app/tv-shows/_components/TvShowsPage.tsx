@@ -364,13 +364,13 @@ function ChannelPlayer({ channel }: { channel: LiveTvChannelOut }) {
     const poster = channel.thumbnails.banner || channel.thumbnails.wide || channel.thumbnails.portrait || channel.thumbnails.square || undefined;
     if (!error && channel.managed_playback) return <ManagedLivePlayer channelId={channel.id} poster={poster} className="h-full w-full" onError={setError} />;
     if (!error && channel.stream_url) return <VideoPlayer src={channel.stream_url} poster={poster} autoPlay muted allowSeeking={false} className="h-full w-full" onError={setError} />;
-    return <div role="status" aria-live="polite" className="relative flex h-full min-h-[270px] w-full items-center justify-center overflow-hidden bg-background">
+    return <div role="status" aria-live="polite" className="absolute inset-0 flex items-center justify-center overflow-hidden bg-background">
         {poster && <img src={poster} alt="" aria-hidden="true" className="absolute inset-0 h-full w-full object-cover" />}
-        <div className="absolute inset-0 bg-[linear-gradient(135deg,rgba(0,0,0,0.55)_0%,rgba(0,0,0,0.8)_50%,rgba(0,0,0,0.65)_100%)]" />
+        <div className={poster ? "absolute inset-0 bg-[linear-gradient(135deg,rgba(0,0,0,0.55)_0%,rgba(0,0,0,0.8)_50%,rgba(0,0,0,0.65)_100%)]" : "absolute inset-0 bg-white/10"} />
         <div className="relative flex max-w-lg flex-col items-center gap-3 px-6 py-10 text-center text-white">
             <WifiOff size={32} className="text-white/85" aria-hidden="true" />
             <h2 className="text-lg font-semibold">Channel currently unavailable</h2>
-            <p className="break-words text-sm leading-relaxed text-white/85">{error || "There is no live stream available for this channel right now."}</p>
+            <p className="break-words text-sm leading-relaxed text-white/85">There is no live stream available for this channel right now.</p>
         </div>
     </div>;
 }
@@ -441,12 +441,12 @@ function TVShowsContent({
                         {selected.categories?.[0] && <span className="flex items-center gap-1.5"><Tv size={14} /> {categoryLabel(selected.categories[0])}</span>}
                         <span className="flex items-center gap-1.5"><MapPin size={14} /> Region: {selected.region?.join(", ") || "Not specified"}</span>
                     </div>
-                    <Button className="mt-6 h-11 w-full max-w-[260px] gap-2 bg-primary font-semibold text-primary-foreground hover:bg-primary/90"><Play size={16} fill="currentColor" /> Watch Now Live</Button>
+                    <Button asChild className="mt-6 h-11 w-full max-w-[260px] gap-2 bg-primary font-semibold text-primary-foreground hover:bg-primary/90"><Link href={`/tv-shows/${selected.id}?play=true`}><Play size={16} fill="currentColor" /> Watch Now Live</Link></Button>
                     <div className="mt-3 flex w-full max-w-[260px] gap-2">
                         <ChannelActions key={selected.id} channel={selected} />
                     </div>
                 </div>
-                <div className="min-h-[270px] bg-black lg:min-h-0"><ChannelPlayer key={selected.id} channel={selected} /></div>
+                <div className="relative aspect-video min-h-[270px] min-w-0 w-full bg-black lg:min-h-0"><ChannelPlayer key={selected.id} channel={selected} /></div>
                 </section>
             </div>
 
