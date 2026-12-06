@@ -2154,12 +2154,6 @@ async def get_public_live_stream_epg(
                 "updated_at": p.updated_at.isoformat() if p.updated_at else None,
             })
 
-    # If no schedule-mode programs overlap the requested date range (e.g. programs
-    # were saved for a different day), fall back to loop-projection so the guide is
-    # never empty for an active channel that has programs.
-    if not schedule_programs:
-        schedule_programs = _project_loop_epg(list(programs), range_start, range_end)
-
     return {"channel_id": stream_id, "programs": schedule_programs}
 
 
