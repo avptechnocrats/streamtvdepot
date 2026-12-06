@@ -56,6 +56,8 @@ import { listVideos, type VideoOut } from "@/lib/api";
 import { format, addDays, addMinutes, parseISO } from "date-fns";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
+import { useQueryClient } from "@tanstack/react-query";
+import ScheduledTimeline from "../_components/ScheduledTimeline";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -380,6 +382,11 @@ export default function EPGSchedulerPage() {
     const params = useParams();
     const router = useRouter();
     const channelId = params.channelId as string;
+    const queryClient = useQueryClient();
+
+    function refreshTimeline() {
+        void queryClient.invalidateQueries({ queryKey: ["admin-epg-timeline", channelId] });
+    }
 
     // Channel info
     const [channel, setChannel] = useState<EPGChannelSummary | null>(null);
@@ -471,7 +478,11 @@ export default function EPGSchedulerPage() {
         const requestId = ++loadRequestRef.current;
         setLoadingExisting(true);
         try {
-            const programs = await listEPGPrograms(channelId, date);
+            let programs = await listEPGPrograms(channelId, date);
+            if (canEditSchedule && programs.length === 0) {
+                const savedPrograms = await listEPGPrograms(channelId);
+                programs = savedPrograms.filter((program) => program.playout_mode === "loop");
+            }
             if (requestId !== loadRequestRef.current) return;
             if (programs.length > 0) {
                 setItems(programs.map((p) => ({
@@ -508,6 +519,7 @@ export default function EPGSchedulerPage() {
         setRefreshingEPG(true);
         try {
             const result = await refreshEPGXMLTV(channelId);
+            refreshTimeline();
             await loadExistingSchedule(true);
             showToast(`EPG refreshed — ${result.imported} programs`);
         } catch (err: unknown) {
@@ -595,6 +607,7 @@ export default function EPGSchedulerPage() {
                     thumbnail_url: item.thumbnail_url,
                 })),
             });
+            refreshTimeline();
         } catch {
             // Roll back on error
             setItems(items);
@@ -629,6 +642,7 @@ export default function EPGSchedulerPage() {
                 playout_mode: playoutMode,
                 programs: [],
             });
+            refreshTimeline();
             showToast("Schedule cleared — all programs removed");
         } catch (err: unknown) {
             setItems(previousItems);
@@ -640,10 +654,9 @@ export default function EPGSchedulerPage() {
 
     // Save schedule
     const handleSave = async () => {
-        if (!canEditSchedule) return;
+        if (!canEditSchedule || saving || loadingExisting) return;
         if (items.length === 0) {
-            // Saving empty schedule = delete all programs for this date
-            setConfirmClear(true);
+            showToast("Add at least one program to save the schedule. Use Clear Schedule to remove programs.", false);
             return;
         }
         setSaving(true);
@@ -662,6 +675,7 @@ export default function EPGSchedulerPage() {
                 playout_mode: playoutMode,
                 programs: payload,
             });
+            refreshTimeline();
             showToast(`Schedule saved — ${items.length} programs`);
         } catch (err: unknown) {
             showToast(err instanceof Error ? err.message : "Failed to save schedule", false);
@@ -671,7 +685,7 @@ export default function EPGSchedulerPage() {
     };
 
     return (
-        <div className="sticky top-16 flex flex-col h-[calc(100vh-4rem)] overflow-hidden">
+        <div className={canEditSchedule ? "flex min-h-[calc(100vh-4rem)] flex-col xl:sticky xl:top-16 xl:h-[calc(100vh-4rem)] xl:overflow-hidden" : "sticky top-16 flex flex-col h-[calc(100vh-4rem)] overflow-hidden"}>
             {/* ── Top bar ── */}
             <div className="flex flex-wrap items-center gap-3 px-5 py-3 border-b border-border bg-card shrink-0">
                 <Link href="/admin/content/epg" className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-secondary transition-colors">
@@ -723,7 +737,7 @@ export default function EPGSchedulerPage() {
                 {canEditSchedule && <button
                     onClick={() => setConfirmClear(true)}
                     disabled={saving || loadingExisting}
-                    title="Delete all programs for this date"
+                    title={playoutMode === "loop" ? "Delete the entire saved loop cycle" : "Delete all programs for this date"}
                     className="flex items-center gap-1.5 px-3 h-8 rounded-lg border border-red-500/40 text-red-400 text-sm font-medium hover:bg-red-500/10 disabled:opacity-50 transition-colors"
                 >
                     <Trash2 size={13} /> Clear Schedule
@@ -738,19 +752,23 @@ export default function EPGSchedulerPage() {
                 </button>}
             </div>
 
+                {canEditSchedule && <ScheduledTimeline key={`summary-${channelId}`} channelId={channelId} expanded={false} />}
             {/* ── Schedule config bar ── */}
             <div className="flex items-center gap-4 px-5 py-3 border-b border-border bg-card/50 shrink-0 flex-wrap">
                 {/* Date & time */}
                 <div className="flex flex-wrap items-center gap-2">
-                    <label className="text-xs font-medium text-muted-foreground whitespace-nowrap">{canEditSchedule ? "Schedule Start" : "Schedule Date"}</label>
+                    <label className="text-xs font-medium text-muted-foreground whitespace-nowrap">{canEditSchedule ? playoutMode === "loop" ? "Loop Anchor" : "Schedule Start" : "Schedule Date"}</label>
                     {isExternal && <button type="button" title="Previous day" aria-label="Previous day" disabled={saving || loadingExisting || refreshingEPG} onClick={() => setScheduleStart(`${format(addDays(localDatetimeToDate(scheduleStart), -1), "yyyy-MM-dd")}T00:00`)} className="flex h-8 w-8 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-50"><ChevronLeft size={15} /></button>}
+                    <div className="relative">
                     <input
                         type={canEditSchedule ? "datetime-local" : "date"}
                         value={canEditSchedule ? scheduleStart : scheduleDate}
                         onChange={(e) => { if (e.target.value) setScheduleStart(canEditSchedule ? e.target.value : `${e.target.value}T00:00`); }}
                         disabled={!channelReady || saving || loadingExisting}
-                        className="h-8 rounded-lg bg-secondary border border-border px-2.5 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary disabled:cursor-not-allowed disabled:opacity-50"
+                        className={`h-8 rounded-lg bg-secondary border border-border px-2.5 text-sm text-foreground focus:outline-none focus:ring-1 focus:ring-primary disabled:cursor-not-allowed disabled:opacity-50 ${canEditSchedule ? "pr-8 [&::-webkit-calendar-picker-indicator]:opacity-0" : ""}`}
                     />
+                    {canEditSchedule && <CalendarDays size={15} aria-hidden="true" className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-primary" />}
+                    </div>
                     {isExternal && <>
                         <button type="button" title="Next day" aria-label="Next day" disabled={saving || loadingExisting || refreshingEPG} onClick={() => setScheduleStart(`${format(addDays(localDatetimeToDate(scheduleStart), 1), "yyyy-MM-dd")}T00:00`)} className="flex h-8 w-8 items-center justify-center rounded-md border border-border text-muted-foreground hover:bg-secondary hover:text-foreground disabled:opacity-50"><ChevronRight size={15} /></button>
                         <button type="button" disabled={saving || loadingExisting || refreshingEPG} onClick={() => setScheduleStart(`${format(new Date(), "yyyy-MM-dd")}T00:00`)} className="h-8 rounded-md border border-border px-3 text-xs font-medium text-foreground hover:bg-secondary disabled:opacity-50">Today</button>
@@ -766,7 +784,7 @@ export default function EPGSchedulerPage() {
                             disabled={saving || loadingExisting}
                             className={`flex items-center gap-1.5 px-3 h-8 transition-colors ${playoutMode === "schedule" ? "bg-primary text-primary-foreground" : "bg-secondary text-muted-foreground hover:text-foreground"}`}
                         >
-                            <CalendarClock size={13} /> Schedule
+                            <CalendarClock size={13} className={playoutMode === "schedule" ? "text-primary-foreground" : "text-violet-600 dark:text-violet-400"} /> Schedule
                         </button>
                         <button
                             onClick={() => !saving && !loadingExisting && setPlayoutMode("loop")}
@@ -781,9 +799,9 @@ export default function EPGSchedulerPage() {
                 {/* Schedule summary */}
                 {items.length > 0 && (
                     <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
-                        <Clock size={12} />
-                        <span>{items.length} program{items.length !== 1 ? "s" : ""} · {formatDuration(totalDuration)} total</span>
-                        {canEditSchedule && scheduleEnd && <span>· Ends {formatDatetime(scheduleEnd)}</span>}
+                        <Clock size={12} className={canEditSchedule ? "shrink-0 text-amber-600 dark:text-amber-400" : undefined} />
+                        <span>{items.length} program{items.length !== 1 ? "s" : ""} · {playoutMode === "loop" ? `Cycle duration: ${formatDuration(totalDuration)} · Repeats continuously` : `${formatDuration(totalDuration)} total`}</span>
+                        {canEditSchedule && playoutMode === "schedule" && scheduleEnd && <span>· Ends {formatDatetime(scheduleEnd)}</span>}
                     </div>
                 )}
 
@@ -800,9 +818,9 @@ export default function EPGSchedulerPage() {
             </div>
 
             {/* ── Two-panel body ── */}
-            <div className="flex flex-1 overflow-hidden">
+            <div className={canEditSchedule ? "flex min-h-0 flex-1 flex-col xl:flex-row xl:overflow-hidden" : "flex flex-1 overflow-hidden"}>
                 {/* ── LEFT: Video Library ── */}
-                {canEditSchedule && <div className="w-36 sm:w-72 shrink-0 flex flex-col border-r border-border bg-card/30">
+                {canEditSchedule && <div aria-label="Available videos" className="flex h-60 w-full shrink-0 flex-col border-b border-border bg-card/30 xl:h-auto xl:w-52 xl:border-b-0 xl:border-r 2xl:w-60">
                     <div className="px-3 pt-3 pb-2 shrink-0">
                         <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-2">Available Videos</p>
                         <div className="relative">
@@ -832,8 +850,9 @@ export default function EPGSchedulerPage() {
                     </div>
                 </div>}
 
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col xl:flex-row">
                 {/* ── RIGHT: Schedule ── */}
-                <div className="flex-1 flex flex-col overflow-hidden">
+                <div aria-label="Scheduled programs" className={canEditSchedule ? "flex h-[28rem] min-w-0 shrink-0 flex-col overflow-hidden border-b border-border xl:h-auto xl:w-[60%] xl:border-b-0 xl:border-r" : "flex-1 flex flex-col overflow-hidden"}>
                     {/* Right header */}
                     <div className="px-4 pt-3 pb-2 shrink-0 flex items-center justify-between">
                         <div>
@@ -857,7 +876,7 @@ export default function EPGSchedulerPage() {
                         {items.length === 0 && !(loadingExisting && isExternal) && (
                             <div className="h-full flex flex-col items-center justify-center text-center py-16">
                                 <div className="w-16 h-16 rounded-xl bg-secondary flex items-center justify-center mb-4">
-                                    <CalendarDays size={28} className="text-muted-foreground/30" />
+                                    <CalendarDays size={28} className={canEditSchedule ? "text-primary" : "text-muted-foreground/30"} />
                                 </div>
                                 <p className="font-medium text-muted-foreground">No programs scheduled</p>
                                 {canEditSchedule ? <><p className="text-sm text-muted-foreground/60 mt-1 max-w-xs">
@@ -929,17 +948,22 @@ export default function EPGSchedulerPage() {
 
                         {/* End time footer */}
                         {canEditSchedule && scheduleEnd && (
-                            <div className="mt-3 px-3 py-2.5 rounded-lg border border-dashed border-border text-xs text-muted-foreground flex items-center gap-2">
-                                <Clock size={12} />
-                                Schedule ends at <span className="font-mono font-medium text-foreground">{formatTime(scheduleEnd)}</span>
-                                {playoutMode === "loop" && (
+                            <div className="mt-3 px-3 py-2.5 rounded-lg border border-dashed border-border text-xs text-muted-foreground flex flex-wrap items-center gap-2">
+                                <Clock size={12} className="shrink-0 text-amber-600 dark:text-amber-400" />
+                                {playoutMode === "loop" ? <>
+                                    <span>Cycle duration: {formatDuration(totalDuration)}</span>
                                     <span className="ml-1 flex items-center gap-1 text-primary">
-                                        <Repeat size={11} /> then loops
+                                        <Repeat size={11} /> Repeats continuously
                                     </span>
-                                )}
+                                </> : <>Schedule ends at <span className="font-mono font-medium text-foreground">{formatTime(scheduleEnd)}</span></>}
                             </div>
                         )}
                     </div>
+                </div>
+                {canEditSchedule && <div className="flex h-[34rem] min-h-0 min-w-0 flex-col xl:h-auto xl:w-[40%]">
+                    <h2 className="shrink-0 border-b border-border px-5 py-3 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Today&apos;s Timeline</h2>
+                    <ScheduledTimeline key={`timeline-${channelId}`} channelId={channelId} expanded showSummary={false} />
+                </div>}
                 </div>
             </div>
 
@@ -955,7 +979,7 @@ export default function EPGSchedulerPage() {
                         </div>
                         <div className="p-5 space-y-4">
                             <p className="text-sm text-muted-foreground">
-                                This will <span className="text-foreground font-medium">permanently delete all programs</span> scheduled on <span className="font-medium text-foreground">{scheduleStart.slice(0, 10)}</span> for this channel.
+                                {playoutMode === "loop" ? <>This will <span className="text-foreground font-medium">permanently delete the entire saved loop cycle</span> for this channel.</> : <>This will <span className="text-foreground font-medium">permanently delete all programs</span> scheduled on <span className="font-medium text-foreground">{scheduleStart.slice(0, 10)}</span> for this channel.</>}
                             </p>
                             <p className="text-xs text-muted-foreground/70">This action cannot be undone.</p>
                             <div className="flex gap-2">
@@ -980,6 +1004,7 @@ export default function EPGSchedulerPage() {
                     channelId={channelId}
                     onImported={(url) => {
                         if (url) setChannel((current) => current ? { ...current, epg_url: url } : current);
+                        refreshTimeline();
                         void loadExistingSchedule(false);
                     }}
                     onClose={() => setShowImport(false)}

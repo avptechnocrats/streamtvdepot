@@ -310,7 +310,7 @@ async def list_programs(
     db: AsyncSession = Depends(get_db),
     admin=Depends(get_current_client_admin),
 ):
-    """Return EPG programs for a channel, optionally filtered to a single day."""
+    """Return the saved loop cycle and schedule entries overlapping the requested day."""
     await _get_channel_or_404(channel_id, admin._client_id, db)
 
     q = select(EPGProgram).where(
@@ -324,8 +324,10 @@ async def list_programs(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail="date must be YYYY-MM-DD") from exc
         next_day = day + timedelta(days=1)
-        # Programs that overlap with the requested day
-        q = q.where(EPGProgram.start_time < next_day, EPGProgram.end_time > day)
+        q = q.where(or_(
+            EPGProgram.playout_mode == "loop",
+            and_(EPGProgram.start_time < next_day, EPGProgram.end_time > day),
+        ))
 
     q = q.order_by(EPGProgram.start_time, EPGProgram.sort_order)
     result = await db.execute(q)

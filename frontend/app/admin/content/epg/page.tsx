@@ -3,10 +3,16 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { ChevronRight, CalendarDays, Tv2, AlertTriangle, Search, Radio, Globe } from "lucide-react";
-import { listEPGAvailability, listEPGChannels, type EPGChannelSummary } from "@/lib/api";
+import { CalendarDays, Tv2, AlertTriangle, Search } from "lucide-react";
+import { listEPGChannels, type EPGChannelSummary } from "@/lib/api";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+
+const SOURCE_BADGE: Record<string, string> = {
+    rtmp: "bg-blue-500/10 text-blue-400 border border-blue-500/20",
+    srt: "bg-purple-500/10 text-purple-400 border border-purple-500/20",
+    external: "bg-amber-500/10 text-amber-400 border border-amber-500/20",
+};
 
 function ChannelLogo({ channel }: { channel: EPGChannelSummary }) {
     const [failed, setFailed] = useState(false);
@@ -31,11 +37,6 @@ export default function EPGPage() {
         queryKey: ["epg-channels", debouncedSearch],
         queryFn: () => listEPGChannels(debouncedSearch),
     });
-    const { data: epgChannels, isError: epgAvailabilityError } = useQuery({
-        queryKey: ["epg-availability"],
-        queryFn: listEPGAvailability,
-        enabled: source === "external",
-    });
     const loading = isPending || searchTerm !== debouncedSearch;
     const error = queryError ? queryError.message || "Failed to load channels" : null;
     const filteredChannels = channels.filter((channel) => channel.source === source);
@@ -47,30 +48,33 @@ export default function EPGPage() {
     }, [searchTerm]);
 
     return (
-        <div className="space-y-6 p-4 sm:p-6">
+        <div className="p-6 space-y-6">
             {/* Header */}
-            <div className="flex flex-wrap items-end justify-between gap-4">
-                <div>
-                    <h1 className="flex items-center gap-2 text-xl font-bold text-foreground">
-                        <CalendarDays size={20} className="text-primary" />
-                        EPG — Electronic Program Guide
-                    </h1>
-                    <p className="mt-1 text-sm text-muted-foreground">Channel schedules</p>
-                </div>
-                <Link href="/admin/content/live-tv" className="inline-flex h-9 items-center gap-2 rounded-md border border-border bg-card px-3 text-sm font-medium text-foreground transition-colors hover:bg-secondary">
-                    <Tv2 size={15} className="text-primary" /> Live TV
-                </Link>
+            <div>
+                <h1 className="text-xl font-bold text-foreground flex items-center gap-2">
+                    <CalendarDays size={20} className="text-primary" />
+                    EPG — Electronic Program Guide
+                </h1>
+                <p className="text-sm text-muted-foreground mt-1">
+                    Manage program schedules for your internal RTMP live TV channels.
+                </p>
+            </div>
+
+            {/* Info banner */}
+            <div className="rounded-lg border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-muted-foreground">
+                Only internal RTMP channels or external HLS (having XMLTV data) appear here. To add an internal channel, go to{" "}
+                <Link href="/admin/content/live-tv" className="text-primary underline underline-offset-2">
+                    Live TV
+                </Link>{" "}
+                and create it with an RTMP source.
             </div>
 
             <Tabs value={source} onValueChange={setSource} className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-4">
-                    <div className="flex items-center gap-3">
                     <TabsList aria-label="Channel source">
-                        <TabsTrigger value="rtmp" className="gap-1.5"><Radio size={15} className="text-blue-600 dark:text-blue-400" aria-hidden="true" />RTMP</TabsTrigger>
-                        <TabsTrigger value="external" className="gap-1.5"><Globe size={15} className="text-amber-700 dark:text-amber-400" aria-hidden="true" />HLS</TabsTrigger>
+                        <TabsTrigger value="rtmp">RTMP</TabsTrigger>
+                        <TabsTrigger value="external">HLS</TabsTrigger>
                     </TabsList>
-                    {!loading && !error && <span className="text-xs tabular-nums text-muted-foreground">{filteredChannels.length} channel{filteredChannels.length === 1 ? "" : "s"}</span>}
-                    </div>
                     <div className="relative w-full sm:w-64">
                         <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
                         <Input
@@ -116,38 +120,38 @@ export default function EPGPage() {
             )}
 
             {!loading && !error && filteredChannels.length > 0 && (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                     {filteredChannels.map((ch) => (
                             <Link
                                 key={ch.id}
                                 href={`/admin/content/epg/${ch.id}`}
-                                className="group flex min-w-0 items-center gap-3 rounded-lg border border-border bg-card p-3.5 transition-colors hover:border-primary/40 hover:bg-accent/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                className="group relative flex flex-col gap-3 rounded-xl border border-border bg-card p-4 hover:border-primary/40 hover:bg-accent/30 transition-all"
                             >
-                                <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-md bg-secondary">
-                                    <ChannelLogo channel={ch} />
-                                </div>
-                                <div className="min-w-0 flex-1">
-                                    <p className="line-clamp-2 break-words text-sm font-semibold text-foreground transition-colors group-hover:text-primary">{ch.title}</p>
-                                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-                                        <span className="font-medium">{ch.source === "external" ? "HLS" : ch.source.toUpperCase()}</span>
-                                        <span aria-hidden="true">·</span>
-                                        {ch.source === "external" ? (
-                                            <>
-                                                <span className="flex items-center gap-1.5"><span className={`h-1.5 w-1.5 rounded-full ${ch.epg_url ? "bg-emerald-500" : "bg-muted-foreground/50"}`} />{ch.epg_url ? "XMLTV Feed linked" : "No XMLTV Feed URL"}</span>
-                                                <span aria-hidden="true">·</span>
-                                                <span
-                                                    className={`font-semibold ${!epgAvailabilityError && epgChannels?.includes(ch.id) ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground/60"}`}
-                                                    title={epgAvailabilityError ? "EPG availability could not be checked" : !epgChannels ? "Checking EPG availability" : epgChannels.includes(ch.id) ? "EPG programmes available" : "No EPG programmes saved"}
-                                                    aria-label={epgAvailabilityError ? "EPG availability unknown" : !epgChannels ? "Checking EPG availability" : epgChannels.includes(ch.id) ? "EPG available" : "EPG not available"}
-                                                >EPG</span>
-                                            </>
-                                        ) : (
-                                            <span className="flex items-center gap-1.5"><StatusDot status={ch.stream_status} />{ch.stream_status === "live" ? "Live" : ch.stream_status === "error" ? "Error" : "Idle"}</span>
-                                        )}
+                                {/* Thumbnail */}
+                                <div className="flex items-center gap-3">
+                                    <div className="w-14 h-14 rounded-lg bg-secondary flex items-center justify-center shrink-0 overflow-hidden">
+                                        <ChannelLogo channel={ch} />
+                                    </div>
+                                    <div className="min-w-0 flex-1">
+                                        <p className="font-semibold text-foreground truncate group-hover:text-primary transition-colors">
+                                            {ch.title}
+                                        </p>
+                                        <div className="flex items-center gap-2 mt-1">
+                                            <span className={`text-xs px-1.5 py-0.5 rounded font-medium uppercase tracking-wide ${SOURCE_BADGE[ch.source] ?? ""}`}>
+                                                {ch.source === "external" ? "HLS" : ch.source}
+                                            </span>
+                                            {ch.source !== "external" && <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                                                <StatusDot status={ch.stream_status} />
+                                                {ch.stream_status === "live" ? "Live" : ch.stream_status === "error" ? "Error" : "Idle"}
+                                            </span>}
+                                        </div>
                                     </div>
                                 </div>
-                                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-border bg-secondary/60 text-muted-foreground transition-colors group-hover:border-primary/30 group-hover:bg-primary/10 group-hover:text-primary">
-                                    <ChevronRight size={16} aria-hidden="true" />
+
+                                {/* Manage EPG button hint */}
+                                <div className="flex items-center justify-between text-xs text-muted-foreground border-t border-border/60 pt-2">
+                                    <span>Click to manage schedule</span>
+                                    <CalendarDays size={14} className="text-primary opacity-70 group-hover:opacity-100 transition-opacity" />
                                 </div>
                             </Link>
                     ))}

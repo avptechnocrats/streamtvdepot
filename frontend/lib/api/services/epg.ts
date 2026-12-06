@@ -112,6 +112,14 @@ export async function listEPGPrograms(
     return res.data;
 }
 
+export async function listEPGTimeline(channelId: string, date: string): Promise<EPGProgramOut[]> {
+    const res = await apiClient.get<{ programs: EPGProgramOut[] }>(
+        `/public/live-streams/${channelId}/epg`,
+        { params: { date, days: 3 } },
+    );
+    return res.data.programs;
+}
+
 /** Create a single EPG program. end_time is calculated server-side. */
 export async function createEPGProgram(
     channelId: string,
