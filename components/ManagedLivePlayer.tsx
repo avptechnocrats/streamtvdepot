@@ -9,6 +9,10 @@ interface ManagedLivePlayerProps {
     poster?: string;
     className?: string;
     onError?: (message: string) => void;
+    onPlay?: () => void;
+    onPlaying?: () => void;
+    onWaiting?: () => void;
+    onPause?: () => void;
 }
 
 const RETRY_MS = 15_000;
@@ -29,7 +33,7 @@ function errorMessage(error: unknown): string {
  * Plays a managed live channel: obtains entitlement-checked CloudFront signed cookies, keeps them
  * fresh for the whole session, and plays the CDN URL (MediaTailor-stitched when ads are enabled).
  */
-export default function ManagedLivePlayer({ channelId, poster, className, onError }: ManagedLivePlayerProps) {
+export default function ManagedLivePlayer({ channelId, poster, className, onError, onPlay, onPlaying, onWaiting, onPause }: ManagedLivePlayerProps) {
     const [auth, setAuth] = useState<LivePlaybackAuthorization | null>(null);
     const onErrorRef = useRef(onError);
 
@@ -83,6 +87,10 @@ export default function ManagedLivePlayer({ channelId, poster, className, onErro
             lowLatency={auth.low_latency}
             className={className}
             onError={onError}
+            onPlay={onPlay}
+            onPlaying={onPlaying}
+            onWaiting={onWaiting}
+            onPause={onPause}
         />
     );
 }

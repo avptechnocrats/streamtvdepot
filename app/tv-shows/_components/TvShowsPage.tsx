@@ -361,9 +361,25 @@ function channelImage(channel: LiveTvChannelOut): string {
 
 function ChannelPlayer({ channel }: { channel: LiveTvChannelOut }) {
     const [error, setError] = useState<string | null>(null);
+    const [hasStarted, setHasStarted] = useState(false);
+    const [isBuffering, setIsBuffering] = useState(true);
     const poster = channel.thumbnails.banner || channel.thumbnails.wide || channel.thumbnails.portrait || channel.thumbnails.square || undefined;
-    if (!error && channel.managed_playback) return <ManagedLivePlayer channelId={channel.id} poster={poster} className="h-full w-full" onError={setError} />;
-    if (!error && channel.stream_url) return <VideoPlayer src={channel.stream_url} poster={poster} autoPlay muted allowSeeking={false} className="h-full w-full" onError={setError} />;
+    const playerEvents = {
+        onError: setError,
+        onPlay: () => setIsBuffering(true),
+        onPlaying: () => { setHasStarted(true); setIsBuffering(false); },
+        onWaiting: () => setIsBuffering(true),
+        onPause: () => setIsBuffering(false),
+    };
+    if (!error && (channel.managed_playback || channel.stream_url)) return <>
+        {channel.managed_playback
+            ? <ManagedLivePlayer channelId={channel.id} poster={poster} className="h-full w-full" {...playerEvents} />
+            : <VideoPlayer src={channel.stream_url!} poster={poster} autoPlay muted allowSeeking={false} className="h-full w-full" {...playerEvents} />}
+        {!hasStarted && <img src={poster || "/images/hero-banner.jpg"} alt="" aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full object-cover" />}
+        {isBuffering && <div role="status" aria-label="Loading channel" className="pointer-events-none absolute inset-0 flex items-center justify-center">
+            <div className="h-10 w-10 animate-spin rounded-full border-[3px] border-white/30 border-t-white" />
+        </div>}
+    </>;
     return <div role="status" aria-live="polite" className="absolute inset-0 flex items-center justify-center overflow-hidden bg-background">
         {poster && <img src={poster} alt="" aria-hidden="true" className="absolute inset-0 h-full w-full object-cover" />}
         <div className={poster ? "absolute inset-0 bg-[linear-gradient(135deg,rgba(0,0,0,0.55)_0%,rgba(0,0,0,0.8)_50%,rgba(0,0,0,0.65)_100%)]" : "absolute inset-0 bg-white/10"} />

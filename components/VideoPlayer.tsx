@@ -162,6 +162,8 @@ export interface VideoPlayerProps {
     lowLatency?: boolean;
     // ── Analytics callbacks ───────────────────────────────────────────────────
     onPlay?: () => void;
+    onPlaying?: () => void;
+    onWaiting?: () => void;
     onPause?: () => void;
     onEnded?: () => void;
     onError?: (message: string) => void;
@@ -278,6 +280,8 @@ export default function VideoPlayer({
     title,
     onClose,
     onPlay,
+    onPlaying,
+    onWaiting,
     onPause,
     onEnded,
     onError,
@@ -751,6 +755,8 @@ export default function VideoPlayer({
                 ads?: { isInAdMode?: () => boolean };
             }).ads?.isInAdMode?.() ?? false;
             if (onPlay) player.on("play", onPlay);
+            if (onPlaying) player.on("playing", onPlaying);
+            if (onWaiting) player.on("waiting", onWaiting);
             if (onPause) player.on("pause", onPause);
             if (onEnded) player.on("ended", () => { if (!isPlayingAd()) onEnded(); });
 
