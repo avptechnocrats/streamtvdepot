@@ -2,9 +2,10 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { useTheme } from "@/hooks/use-theme";
-import { fetchHomeVideoRows, type HomeCategoryRow } from "@/lib/services";
+import { fetchHomeVideoRows, homeVideoRowsQueryOptions, type HomeCategoryRow } from "@/lib/services/home-contents";
 import ContentRowSkeleton from "@/components/ContentRowSkeleton";
 import ManagedBannerSlot from "@/components/ManagedBannerSlot";
 import LiveTvLogoRow from "@/components/LiveTvLogoRow";
@@ -58,6 +59,7 @@ function mapRowMovies(row: HomeCategoryRow): Movie[] {
 
 export default function ThemeRenderer() {
     const { activeTheme } = useTheme();
+    const queryClient = useQueryClient();
     const {
         Banner,
         ContentRow,
@@ -73,7 +75,9 @@ export default function ThemeRenderer() {
         async function loadPage() {
             setLoading(true);
             try {
-                const data = await fetchHomeVideoRows({ page });
+                const data = page === 1
+                    ? await queryClient.query(homeVideoRowsQueryOptions(page))
+                    : await fetchHomeVideoRows({ page });
                 if (!cancelled) {
                     const categoryRows = data.rows.map(row => {
                         const items = [...row.items];
@@ -99,7 +103,7 @@ export default function ThemeRenderer() {
         if (page > 1 && !hasMore) return;
         loadPage();
         return () => { cancelled = true; };
-    }, [page, hasMore]);
+    }, [page, hasMore, queryClient]);
 
     // Infinite scroll: IntersectionObserver
     const sentinelRef = useRef<HTMLDivElement | null>(null);
