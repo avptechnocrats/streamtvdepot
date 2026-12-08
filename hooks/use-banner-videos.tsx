@@ -4,6 +4,8 @@ import { useQuery } from "@tanstack/react-query";
 import { usePathname } from "next/navigation";
 import { listSliderVideos, listVideos, matchesAccessType, type VideoOut } from "@/lib/services";
 
+export const HOME_BANNER_QUERY_KEY = ["banner-videos"] as const;
+
 /**
  * Fetches videos that are active and marked as slider (is_slider=true).
  * Used by all Banner components to replace hardcoded slide data.
@@ -94,7 +96,7 @@ export function useBannerVideos(options?: { accessType?: string }) {
             ? ["on-demand-banner-videos", pathname]
             : isClassificationLanding
             ? ["classification-banner-videos", pathname, "selected-or-random", pageClassification]
-            : ["banner-videos"],
+            : HOME_BANNER_QUERY_KEY,
         queryFn: isOnDemandPage
             ? async () => {
                 const videos = await listVideos({ is_active: true, page_size: 100 });

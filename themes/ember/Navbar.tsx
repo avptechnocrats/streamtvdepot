@@ -10,11 +10,14 @@
 import { ChevronDown, Menu, Search, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import SiteLogo from "@/components/SiteLogo";
 import SearchOverlay from "@/components/SearchOverlay";
 import StorefrontActions from "@/components/StorefrontActions";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useSiteSettings } from "@/hooks/use-site-settings";
+import { useUserPrefs } from "@/hooks/use-user-prefs";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -32,13 +35,14 @@ const DEFAULT_HEADER_LINKS: PublicMenuLink[] = [
 ];
 
 const FALLBACK_HEADER_LINKS = getFallbackHeaderLinks(DEFAULT_HEADER_LINKS);
+const useClientLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 export default function Navbar() {
     const pathname = usePathname();
     const [searchOpen, setSearchOpen] = useState(false);
     const [mobileOpen, setMobileOpen] = useState(false);
     const [moreOpen, setMoreOpen] = useState(false);
-    const [fittingLinkCount, setFittingLinkCount] = useState(0);
+    const [fittingLinkCount, setFittingLinkCount] = useState(FALLBACK_HEADER_LINKS.length);
     const desktopMenuRef = useRef<HTMLDivElement>(null);
     const measurementRef = useRef<HTMLDivElement>(null);
     const [scrolled, setScrolled] = useState(false);
@@ -55,11 +59,14 @@ export default function Navbar() {
         return () => window.removeEventListener("scroll", handleScroll);
     }, [pathname]);
 
-    const { data: menus } = useQuery({
+    const { data: menus, isPending: menusLoading } = useQuery({
         queryKey: ["active-menus"],
         queryFn: fetchPublicActiveMenus,
         staleTime: 60_000,
     });
+    const { isLoading: settingsLoading } = useSiteSettings();
+    const { prefsReady } = useUserPrefs();
+    const menuLoading = menusLoading || settingsLoading || !prefsReady;
 
     const activeHeaderMenu = menus?.header?.links?.length ? menus.header : null;
     const headerLinks = activeHeaderMenu?.links ?? FALLBACK_HEADER_LINKS;
@@ -71,7 +78,7 @@ export default function Navbar() {
     const visibleLinks = headerLinks.slice(0, visibleCount);
     const overflowLinks = headerLinks.slice(visibleCount);
 
-    useEffect(() => {
+    useClientLayoutEffect(() => {
         const menu = desktopMenuRef.current;
         const measurements = measurementRef.current;
         if (!menu || !measurements) return;
@@ -127,13 +134,14 @@ export default function Navbar() {
     }
 
     function renderMenuLabel(label: string) {
-        return <span style={{ textShadow }}>
-            {label}
+        return <span className="relative" style={{ textShadow }}>
+            {menuLoading && <Skeleton aria-hidden="true" className="absolute inset-0 rounded opacity-50" />}
+            <span className="relative">{label}</span>
         </span>;
     }
 
     function renderLink(item: PublicMenuLink, className: string, onClick?: () => void, backdrop = false) {
-        const label = backdrop ? renderMenuLabel(item.label) : item.label;
+        const label = backdrop || menuLoading ? renderMenuLabel(item.label) : item.label;
         return item.url.startsWith("/") ? (
             <Link key={item.id} href={item.url} className={className} onClick={onClick}>
                 {label}

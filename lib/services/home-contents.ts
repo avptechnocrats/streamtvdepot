@@ -111,5 +111,14 @@ export async function fetchHomeVideoRows({
     }
 }
 
+export function homeVideoRowsQueryOptions(page: number) {
+    return {
+        queryKey: ["home-video-rows", page] as const,
+        queryFn: () => fetchHomeVideoRows({ page }),
+        staleTime: 60_000,
+        retry: false as const,
+    };
+}
+
 // Infinite scroll: UI should call fetchHomeVideoRows({ page, ... }) as needed.
 // Remove fetchAllHomeVideoRows; paging is now UI-driven.
