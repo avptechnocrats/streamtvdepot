@@ -121,6 +121,7 @@ export const ENDPOINTS = {
         epgChannels: "/admin/content/epg/channels",
         epgAvailability: "/admin/content/epg/availability",
         epgPrograms: (channelId: string) => `/admin/content/epg/${channelId}/programs`,
+        epgTimeline: (channelId: string) => `/admin/content/epg/${channelId}/timeline`,
         epgProgram: (programId: string) => `/admin/content/epg/programs/${programId}`,
         epgReorder: (channelId: string) => `/admin/content/epg/${channelId}/programs/reorder`,
         epgImport: (channelId: string) => `/admin/content/epg/${channelId}/import`,

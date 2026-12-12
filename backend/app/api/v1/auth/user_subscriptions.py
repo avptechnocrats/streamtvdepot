@@ -22,6 +22,7 @@ from app.core.security import create_access_token
 from app.core.playback_security import enforce_geo_access, protected_playback_url
 from app.models.client.content import (
     Audio,
+    ContentStatus,
     EPGProgram,
     Episode,
     LiveStream,
@@ -648,9 +649,12 @@ async def authorize_video_playback(
             Video.id == video_id,
             Video.deleted_at.is_(None),
             Video.is_active.is_(True),
+            Video.status == ContentStatus.PUBLISHED,
         )
     )).scalar_one_or_none()
     if not video or not video.hls_manifest_key:
+        raise HTTPException(status_code=404, detail="Stream not available.")
+    if current_user is not None and current_user._client_id != video.client_id:
         raise HTTPException(status_code=404, detail="Stream not available.")
 
     base = settings.BACKEND_PUBLIC_URL.rstrip("/")
@@ -749,6 +753,7 @@ async def authorize_channel_program_playback(
             Video.id == video_id,
             Video.deleted_at.is_(None),
             Video.is_active.is_(True),
+            Video.status == ContentStatus.PUBLISHED,
         )
     )).scalar_one_or_none()
     if not video or not video.hls_manifest_key:
@@ -762,6 +767,8 @@ async def authorize_channel_program_playback(
     )).scalar_one_or_none()
     if not channel:
         raise HTTPException(status_code=404, detail="Channel not available.")
+    if video.client_id != channel.client_id or (current_user is not None and current_user._client_id != channel.client_id):
+        raise HTTPException(status_code=404, detail="Channel not available.")
 
     # The video must be scheduled on this channel's EPG. This binds the
     # entitlement to the channel and prevents unlocking arbitrary paid VOD.
@@ -769,6 +776,7 @@ async def authorize_channel_program_playback(
         select(EPGProgram.id).where(
             EPGProgram.channel_id == channel_id,
             EPGProgram.video_id == video_id,
+            EPGProgram.client_id == channel.client_id,
         ).limit(1)
     )).first()
     if scheduled is None:

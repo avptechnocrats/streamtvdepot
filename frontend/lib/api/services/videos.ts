@@ -59,6 +59,16 @@ export interface GeoFencing {
     allowed_countries: string[];
 }
 
+export interface BroadcastRightsInput {
+    permitted: boolean | null;
+    evidence_reference: string | null;
+}
+
+export interface BroadcastRights extends BroadcastRightsInput {
+    declared_by: string | null;
+    declared_at: string | null;
+}
+
 export interface IntroTimes {
     skip_start_time: number | null;   // seconds
     skip_end_time: number | null;
@@ -123,6 +133,7 @@ export interface VideoOut {
     related_video_ids: string[];
     duration: number | null;             // seconds
     geo_fencing: GeoFencing;
+    broadcast_rights?: BroadcastRights;
     intro_times: IntroTimes;
     is_featured: boolean;
     is_active: boolean;
@@ -167,7 +178,8 @@ export type VideoCreate = Omit<
     | "hls_url"
     | "transcode_error_message"
     | "drm_enabled"
->;
+    | "broadcast_rights"
+> & { broadcast_rights?: BroadcastRightsInput };
 export type VideoUpdate = Partial<VideoCreate>;
 export type VideoDraftCreate = Pick<VideoCreate, "title" | "slug"> & { status: "draft" };
 

@@ -6,6 +6,7 @@ Manages scheduled program entries for live TV channels (RTMP / SRT sources).
 Endpoints
 ---------
 GET    /epg/channels                              List RTMP/SRT channels for EPG management
+GET    /epg/{channel_id}/timeline                 Get the timeline of programs for a channel
 GET    /epg/{channel_id}/programs                 List programs (optionally filtered by date)
 POST   /epg/{channel_id}/programs                 Create a single program
 PUT    /epg/programs/{program_id}                 Update a program
@@ -31,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.dependencies import get_current_client_admin
-from app.models.client.content import EPGProgram, LiveStream, Video
+from app.models.client.content import ContentStatus, EPGProgram, LiveStream, Video
 from app.schemas.client.content import (
     EPGImportResult,
     EPGProgramCreate,
@@ -99,17 +100,52 @@ async def _get_channel_or_404(
     channel_id: uuid.UUID,
     client_id: uuid.UUID,
     db: AsyncSession,
+    *,
+    for_update: bool = False,
 ) -> LiveStream:
-    result = await db.execute(
-        select(LiveStream).where(
-            LiveStream.id == channel_id,
-            LiveStream.client_id == client_id,
-        )
+    query = select(LiveStream).where(
+        LiveStream.id == channel_id,
+        LiveStream.client_id == client_id,
     )
+    if for_update:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    result = await db.execute(query)
     channel = result.scalar_one_or_none()
     if channel is None:
         raise HTTPException(status_code=404, detail="Channel not found")
     return channel
+
+
+def _utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
+def _on_air_snapshot(programs: list[EPGProgram], now: datetime) -> set[tuple[str, str, str, str]]:
+    if not programs:
+        return set()
+    ordered = sorted(programs, key=lambda program: (program.sort_order, _utc(program.start_time)))
+    if ordered[0].playout_mode == "loop":
+        from app.api.v1.public.router import _project_loop_epg
+
+        projected = _project_loop_epg(ordered, now, now + timedelta(microseconds=1))
+        return {(program["id"], program["start_time"], program["end_time"], program["video_id"] or "") for program in projected}
+    return {
+        (str(program.id), _utc(program.start_time).isoformat(), _utc(program.end_time).isoformat(), str(program.video_id or ""))
+        for program in ordered if _utc(program.start_time) <= now < _utc(program.end_time)
+    }
+
+
+async def _channel_programs(channel_id: uuid.UUID, client_id: uuid.UUID, db: AsyncSession) -> list[EPGProgram]:
+    result = await db.execute(select(EPGProgram).where(EPGProgram.channel_id == channel_id, EPGProgram.client_id == client_id))
+    return list(result.scalars().all())
+
+
+def _ensure_on_air_unchanged(before: set[tuple[str, str, str, str]], after: set[tuple[str, str, str, str]]) -> None:
+    if before and before != after:
+        raise HTTPException(status_code=409, detail={
+            "code": "epg_program_on_air",
+            "message": "A program is currently on air. It cannot be removed or changed until it ends.",
+        })
 
 
 async def _get_program_or_404(
@@ -121,7 +157,7 @@ async def _get_program_or_404(
         select(EPGProgram).where(
             EPGProgram.id == program_id,
             EPGProgram.client_id == client_id,
-        )
+        ).execution_options(populate_existing=True)
     )
     program = result.scalar_one_or_none()
     if program is None:
@@ -155,22 +191,26 @@ async def _resolve_video_id_or_422(
     video_id: uuid.UUID | None,
     client_id: uuid.UUID,
     db: AsyncSession,
+    *,
+    partner_id: uuid.UUID | None = None,
 ) -> uuid.UUID | None:
-    """Validate an optional video_id belongs to the same client and is active."""
+    """Validate and lock an active, published video belonging to this tenant."""
     if video_id is None:
         return None
 
-    result = await db.execute(
-        select(Video.id).where(
-            Video.id == video_id,
-            Video.client_id == client_id,
-            Video.deleted_at.is_(None),
-            Video.is_active.is_(True),
-        )
+    query = select(Video.id).where(
+        Video.id == video_id,
+        Video.client_id == client_id,
+        Video.deleted_at.is_(None),
+        Video.is_active.is_(True),
+        Video.status == ContentStatus.PUBLISHED,
     )
+    if partner_id is not None:
+        query = query.where(Video.partner_id == partner_id)
+    result = await db.execute(query.with_for_update())
     row = result.first()
     if row is None:
-        raise HTTPException(status_code=422, detail="Invalid or inactive video_id in EPG program")
+        raise HTTPException(status_code=422, detail="Video must be active and published to be scheduled")
     return video_id
 
 
@@ -303,6 +343,20 @@ async def list_epg_channels(
     ]
 
 
+@router.get("/{channel_id}/timeline")
+async def get_epg_timeline(
+    channel_id: uuid.UUID,
+    date: str | None = None,
+    days: int = Query(1, ge=1, le=7),
+    db: AsyncSession = Depends(get_db),
+    admin=Depends(get_current_client_admin),
+):
+    await _get_channel_or_404(channel_id, admin._client_id, db)
+    from app.api.v1.public.router import _get_live_stream_epg
+
+    return await _get_live_stream_epg(str(channel_id), date, days, db, client_id=admin._client_id, include_unpublished=True)
+
+
 @router.get("/{channel_id}/programs", response_model=list[EPGProgramOut])
 async def list_programs(
     channel_id: uuid.UUID,
@@ -342,13 +396,17 @@ async def create_program(
     admin=Depends(get_current_client_admin),
 ):
     """Create a new EPG program entry. end_time is auto-calculated from start_time + duration_minutes."""
-    await _get_channel_or_404(channel_id, admin._client_id, db)
+    await _get_channel_or_404(channel_id, admin._client_id, db, for_update=True)
+    programs = await _channel_programs(channel_id, admin._client_id, db)
 
     end_time = _calc_end_time(payload.start_time, payload.duration_minutes)
 
-    resolved_video_id = await _resolve_video_id_or_422(payload.video_id, admin._client_id, db)
+    resolved_video_id = await _resolve_video_id_or_422(payload.video_id, admin._client_id, db, partner_id=admin.content_partner_id)
+    now = datetime.now(timezone.utc)
+    before = _on_air_snapshot(programs, now)
 
     program = EPGProgram(
+        id=uuid.uuid4(),
         client_id=admin._client_id,
         channel_id=channel_id,
         video_id=resolved_video_id,
@@ -361,7 +419,9 @@ async def create_program(
         rating=payload.rating,
         thumbnail_url=payload.thumbnail_url,
         sort_order=payload.sort_order,
+        playout_mode=payload.playout_mode,
     )
+    _ensure_on_air_unchanged(before, _on_air_snapshot([*programs, program], now))
     db.add(program)
     await db.commit()
     await db.refresh(program)
@@ -377,15 +437,29 @@ async def update_program(
 ):
     """Update a program. Re-calculates end_time whenever start_time or duration_minutes changes."""
     program = await _get_program_or_404(program_id, admin._client_id, db)
+    await _get_channel_or_404(program.channel_id, admin._client_id, db, for_update=True)
+    program = await _get_program_or_404(program_id, admin._client_id, db)
+    programs = await _channel_programs(program.channel_id, admin._client_id, db)
+    now = datetime.now(timezone.utc)
 
     data = payload.model_dump(exclude_unset=True)
-    if "video_id" in data:
-        data["video_id"] = await _resolve_video_id_or_422(data["video_id"], admin._client_id, db)
+    video_id = data.get("video_id", program.video_id)
+    start_time = data.get("start_time", program.start_time)
+    duration_minutes = data.get("duration_minutes", program.duration_minutes)
+    playout_mode = data.get("playout_mode", program.playout_mode)
+    if start_time is None or duration_minutes is None:
+        raise HTTPException(status_code=422, detail="Program start and duration are required")
+    end_time = _calc_end_time(start_time, duration_minutes)
+    if "video_id" in data or (video_id and (playout_mode == "loop" or end_time > now)):
+        await _resolve_video_id_or_422(video_id, admin._client_id, db, partner_id=admin.content_partner_id)
+    now = datetime.now(timezone.utc)
+    before = _on_air_snapshot(programs, now)
     for field, value in data.items():
         setattr(program, field, value)
 
     # Re-calculate end_time after any time/duration change
-    program.end_time = _calc_end_time(program.start_time, program.duration_minutes)
+    program.end_time = end_time
+    _ensure_on_air_unchanged(before, _on_air_snapshot(programs, now))
 
     await db.commit()
     await db.refresh(program)
@@ -399,6 +473,14 @@ async def delete_program(
     admin=Depends(get_current_client_admin),
 ):
     program = await _get_program_or_404(program_id, admin._client_id, db)
+    await _get_channel_or_404(program.channel_id, admin._client_id, db, for_update=True)
+    program = await _get_program_or_404(program_id, admin._client_id, db)
+    programs = await _channel_programs(program.channel_id, admin._client_id, db)
+    now = datetime.now(timezone.utc)
+    _ensure_on_air_unchanged(
+        _on_air_snapshot(programs, now),
+        _on_air_snapshot([item for item in programs if item.id != program.id], now),
+    )
     await db.delete(program)
     await db.commit()
 
@@ -416,7 +498,8 @@ async def reorder_programs(
     Also recalculates start_time / end_time to be contiguous based on the new order:
     each program's start_time becomes the previous program's end_time.
     """
-    await _get_channel_or_404(channel_id, admin._client_id, db)
+    await _get_channel_or_404(channel_id, admin._client_id, db, for_update=True)
+    programs = await _channel_programs(channel_id, admin._client_id, db)
 
     # Fetch all programs for this channel ordered by the incoming sort_order
     ids_in_order = [item.id for item in sorted(items, key=lambda x: x.sort_order)]
@@ -428,6 +511,23 @@ async def reorder_programs(
         )
     )
     programs_by_id: dict[uuid.UUID, EPGProgram] = {p.id: p for p in result.scalars().all()}
+
+    now = datetime.now(timezone.utc)
+    planned_start: datetime | None = None
+    video_ids: set[uuid.UUID] = set()
+    for item in sorted(items, key=lambda value: value.sort_order):
+        program = programs_by_id.get(item.id)
+        if program is None:
+            continue
+        planned_start = _utc(program.start_time) if planned_start is None else planned_start
+        planned_end = _calc_end_time(planned_start, program.duration_minutes)
+        if program.video_id and (program.playout_mode == "loop" or planned_end > now):
+            video_ids.add(program.video_id)
+        planned_start = planned_end
+    for video_id in sorted(video_ids, key=str):
+        await _resolve_video_id_or_422(video_id, admin._client_id, db, partner_id=admin.content_partner_id)
+    now = datetime.now(timezone.utc)
+    before = _on_air_snapshot(programs, now)
 
     # Apply new sort_orders; chain start/end times sequentially
     current_time: datetime | None = None
@@ -451,6 +551,7 @@ async def reorder_programs(
         current_time = prog.end_time
         updated.append(prog)
 
+    _ensure_on_air_unchanged(before, _on_air_snapshot(programs, now))
     await db.commit()
     for prog in updated:
         await db.refresh(prog)
@@ -506,6 +607,8 @@ async def import_xmltv(
         raise HTTPException(status_code=404, detail="Channel not found")
 
     if replace:
+        existing = await _channel_programs(channel_id, admin._client_id, db)
+        _ensure_on_air_unchanged(_on_air_snapshot(existing, datetime.now(timezone.utc)), set())
         await db.execute(
             delete(EPGProgram).where(
                 EPGProgram.channel_id == channel_id,
@@ -549,11 +652,25 @@ async def refresh_saved_xmltv(
         current = result.scalar_one_or_none()
         if current is None or current.epg_url != feed_url or (external_only and current.source != "external"):
             raise HTTPException(status_code=409, detail="Channel or XMLTV URL changed during refresh; existing guide was kept")
+        existing = await _channel_programs(channel_id, client_id, db)
+        on_air = _on_air_snapshot(existing, datetime.now(timezone.utc))
+        if on_air and any(program.playout_mode == "loop" for program in existing):
+            _ensure_on_air_unchanged(on_air, set())
+        protected = [program for program in existing if str(program.id) in {entry[0] for entry in on_air}]
+        if protected:
+            programmes = [programme for programme in programmes if not any(
+                _utc(programme["start_time"]) < _utc(program.end_time)
+                and _calc_end_time(programme["start_time"], programme["duration_minutes"]) > _utc(program.start_time)
+                for program in protected
+            )]
+        delete_stmt = delete(EPGProgram).where(
+            EPGProgram.channel_id == channel_id,
+            EPGProgram.client_id == client_id,
+        )
+        if protected:
+            delete_stmt = delete_stmt.where(EPGProgram.id.not_in([program.id for program in protected]))
         await db.execute(
-            delete(EPGProgram).where(
-                EPGProgram.channel_id == channel_id,
-                EPGProgram.client_id == client_id,
-            )
+            delete_stmt
         )
         db.add_all(_build_epg_programs(programmes, channel_id, client_id))
         await db.commit()
@@ -587,57 +704,56 @@ async def save_schedule(
     - Creates all programs sequentially, each starting immediately after the previous ends.
     - Returns the saved programs in order.
     """
-    await _get_channel_or_404(channel_id, admin._client_id, db)
+    await _get_channel_or_404(channel_id, admin._client_id, db, for_update=True)
+    existing = await _channel_programs(channel_id, admin._client_id, db)
 
     start = payload.schedule_start
     if start.tzinfo is None:
         start = start.replace(tzinfo=timezone.utc)
 
-    # Clear existing programs before re-inserting.
-    #
-    # Loop mode has a single global cycle that the public guide projects across
-    # every day regardless of the stored dates, so a date-scoped delete would
-    # leave stale programs from a previous save polluting the projection. Loop
-    # therefore replaces the channel's ENTIRE program set. Schedule mode keeps
-    # per-day semantics (saving one day must not wipe other days), so it only
-    # clears programs overlapping the schedule_start's calendar date.
-    delete_stmt = delete(EPGProgram).where(
-        EPGProgram.channel_id == channel_id,
-        EPGProgram.client_id == admin._client_id,
-    )
-    if payload.playout_mode != "loop":
-        day_start = start.replace(hour=0, minute=0, second=0, microsecond=0)
-        day_end = day_start + timedelta(days=1)
-        delete_stmt = delete_stmt.where(
-            EPGProgram.start_time < day_end,
-            EPGProgram.end_time > day_start,
-        )
-    await db.execute(delete_stmt)
-
+    day_start = start.replace(hour=0, minute=0, second=0, microsecond=0)
+    day_end = day_start + timedelta(days=1)
+    replaced = [program for program in existing if payload.playout_mode == "loop" or (
+        _utc(program.start_time) < day_end and _utc(program.end_time) > day_start
+    )]
+    existing_by_id = {program.id: program for program in replaced}
+    submitted_ids = [item.id for item in payload.programs if item.id is not None]
+    if len(set(submitted_ids)) != len(submitted_ids) or any(program_id not in existing_by_id for program_id in submitted_ids):
+        raise HTTPException(status_code=422, detail="Invalid or duplicate program ID in schedule")
+    video_ids = sorted({item.video_id for item in payload.programs if item.video_id}, key=str)
+    for video_id in video_ids:
+        await _resolve_video_id_or_422(video_id, admin._client_id, db, partner_id=admin.content_partner_id)
+    now = datetime.now(timezone.utc)
+    before = _on_air_snapshot(existing, now)
     saved: list[EPGProgram] = []
     current_time = start
     for idx, item in enumerate(payload.programs):
-        resolved_video_id = await _resolve_video_id_or_422(item.video_id, admin._client_id, db)
         end_time = _calc_end_time(current_time, item.duration_minutes)
-        prog = EPGProgram(
-            client_id=admin._client_id,
-            channel_id=channel_id,
-            video_id=resolved_video_id,
-            title=item.title,
-            description=item.description,
-            start_time=current_time,
-            end_time=end_time,
-            duration_minutes=item.duration_minutes,
-            category=item.category,
-            rating=item.rating,
-            thumbnail_url=item.thumbnail_url,
-            sort_order=idx,
-            playout_mode=payload.playout_mode,
+        prog = existing_by_id[item.id] if item.id is not None else EPGProgram(
+            id=uuid.uuid4(), client_id=admin._client_id, channel_id=channel_id,
         )
-        db.add(prog)
+        prog.video_id = item.video_id
+        prog.title = item.title
+        prog.description = item.description
+        prog.start_time = current_time
+        prog.end_time = end_time
+        prog.duration_minutes = item.duration_minutes
+        prog.category = item.category
+        prog.rating = item.rating
+        prog.thumbnail_url = item.thumbnail_url
+        prog.sort_order = idx
+        prog.playout_mode = payload.playout_mode
         saved.append(prog)
         current_time = end_time
 
+    removed = [program for program in replaced if program.id not in submitted_ids]
+    retained = [program for program in existing if program not in replaced]
+    _ensure_on_air_unchanged(before, _on_air_snapshot([*retained, *saved], now))
+    for program in removed:
+        await db.delete(program)
+    for program in saved:
+        if program.id not in existing_by_id:
+            db.add(program)
     await db.commit()
     for prog in saved:
         await db.refresh(prog)

@@ -58,6 +58,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { useQueryClient } from "@tanstack/react-query";
 import ScheduledTimeline from "../_components/ScheduledTimeline";
+import { getApiErrorCode, getApiErrorMessage } from "@/lib/api/error-utils";
+import { AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -89,7 +91,9 @@ function toLocalDatetimeValue(date: Date): string {
     const d = String(date.getDate()).padStart(2, "0");
     const h = String(date.getHours()).padStart(2, "0");
     const mi = String(date.getMinutes()).padStart(2, "0");
-    return `${y}-${mo}-${d}T${h}:${mi}`;
+    const seconds = String(date.getSeconds()).padStart(2, "0");
+    const milliseconds = String(date.getMilliseconds()).padStart(3, "0");
+    return `${y}-${mo}-${d}T${h}:${mi}:${seconds}.${milliseconds}`;
 }
 
 function localDatetimeToDate(value: string): Date {
@@ -101,6 +105,7 @@ function localDatetimeToDate(value: string): Date {
 interface ScheduleItem {
     /** Client-side ID for React key & DnD (not persisted). */
     tempId: string;
+    programId?: string;
     video_id?: string | null;
     title: string;
     duration_minutes: number;
@@ -246,9 +251,10 @@ interface XMLTVImportProps {
     channelId: string;
     onImported: (url?: string) => void;
     onClose: () => void;
+    onConflict: (message: string) => void;
 }
 
-function XMLTVImportModal({ channelId, onImported, onClose }: XMLTVImportProps) {
+function XMLTVImportModal({ channelId, onImported, onClose, onConflict }: XMLTVImportProps) {
     const [file, setFile] = useState<File | null>(null);
     const [importSource, setImportSource] = useState("file");
     const [url, setUrl] = useState("");
@@ -299,8 +305,11 @@ function XMLTVImportModal({ channelId, onImported, onClose }: XMLTVImportProps) 
             setResult(res);
             onImported(typeof source === "string" ? source : undefined);
         } catch (err: unknown) {
-            const detail = (err as { response?: { data?: { detail?: unknown } } })?.response?.data?.detail;
-            setError(typeof detail === "string" ? detail : err instanceof Error ? err.message : "Import failed");
+            if (getApiErrorCode(err) === "epg_program_on_air") {
+                onConflict(getApiErrorMessage(err, "The current program cannot be removed while it is on air."));
+            } else {
+                setError(getApiErrorMessage(err, "Import failed"));
+            }
         } finally {
             setImporting(false);
         }
@@ -399,6 +408,7 @@ export default function EPGSchedulerPage() {
 
     // Schedule config
     const [scheduleStart, setScheduleStart] = useState(() => toLocalDatetimeValue(new Date()));
+    const [savedAnchor, setSavedAnchor] = useState<{ displayed: string; original: string } | null>(null);
     const [playoutMode, setPlayoutMode] = useState<"schedule" | "loop">("schedule");
 
     // Right panel — items to schedule
@@ -416,6 +426,7 @@ export default function EPGSchedulerPage() {
     const canEditSchedule = channelReady && channel?.source === "rtmp";
     const isExternal = channelReady && channel?.source === "external";
     const [confirmClear, setConfirmClear] = useState(false);
+    const [scheduleConflict, setScheduleConflict] = useState<string | null>(null);
     const loadRequestRef = useRef(0);
 
     function showToast(text: string, ok = true) {
@@ -436,6 +447,7 @@ export default function EPGSchedulerPage() {
         setChannelReady(false);
         setChannel(null);
         setItems([]);
+        setSavedAnchor(null);
         setConfirmClear(false);
         (async () => {
             try {
@@ -453,12 +465,12 @@ export default function EPGSchedulerPage() {
         return () => { active = false; };
     }, [channelId, router]);
 
-    // Load active videos for left panel
+    // Load active, published videos for left panel
     const fetchVideos = useCallback(async (search: string) => {
         setVideosLoading(true);
         try {
-            const vids = await listVideos({ is_active: true, search: search || undefined, page_size: 100 });
-            setVideos(vids);
+            const vids = await listVideos({ is_active: true, status: "published", search: search || undefined, page_size: 100 });
+            setVideos(vids.filter((video) => video.status === "published"));
         } catch {
             setVideos([]);
         } finally {
@@ -487,6 +499,7 @@ export default function EPGSchedulerPage() {
             if (programs.length > 0) {
                 setItems(programs.map((p) => ({
                     tempId: uid(),
+                    programId: p.id,
                     video_id: p.video_id,
                     title: p.title,
                     duration_minutes: p.duration_minutes,
@@ -498,13 +511,18 @@ export default function EPGSchedulerPage() {
                     end_time: p.end_time,
                 })));
                 // Set schedule start to the first program's start time
-                if (canEditSchedule) setScheduleStart(toLocalDatetimeValue(parseISO(programs[0].start_time)));
+                if (canEditSchedule) {
+                    const displayed = toLocalDatetimeValue(parseISO(programs[0].start_time));
+                    setScheduleStart(displayed);
+                    setSavedAnchor({ displayed, original: programs[0].start_time });
+                }
                 if (programs[0].playout_mode === "loop" || programs[0].playout_mode === "schedule") {
                     setPlayoutMode(programs[0].playout_mode);
                 }
                 if (!silent) showToast(`Loaded ${programs.length} existing programs`, true);
             } else {
                 setItems([]);
+                setSavedAnchor(null);
                 if (!silent) showToast("No programs found for this date", true);
             }
         } catch {
@@ -523,7 +541,8 @@ export default function EPGSchedulerPage() {
             await loadExistingSchedule(true);
             showToast(`EPG refreshed — ${result.imported} programs`);
         } catch (err: unknown) {
-            showToast(err instanceof Error ? err.message : "Failed to refresh EPG", false);
+            if (getApiErrorCode(err) === "epg_program_on_air") setScheduleConflict(getApiErrorMessage(err, "The current program cannot be removed while it is on air."));
+            else showToast(getApiErrorMessage(err, "Failed to refresh EPG"), false);
         } finally {
             setRefreshingEPG(false);
         }
@@ -594,10 +613,11 @@ export default function EPGSchedulerPage() {
         setRemovingIds((prev) => new Set(prev).add(tempId));
         setSaving(true);
         try {
-            await saveEPGSchedule(channelId, {
-                schedule_start: localDatetimeToDate(scheduleStart).toISOString(),
+            const saved = await saveEPGSchedule(channelId, {
+                schedule_start: savedAnchor?.displayed === scheduleStart ? savedAnchor.original : localDatetimeToDate(scheduleStart).toISOString(),
                 playout_mode: playoutMode,
                 programs: newItems.map((item) => ({
+                    id: item.programId,
                     video_id: item.video_id,
                     title: item.title,
                     description: item.description,
@@ -607,11 +627,14 @@ export default function EPGSchedulerPage() {
                     thumbnail_url: item.thumbnail_url,
                 })),
             });
+            setItems(newItems.map((item, index) => ({ ...item, programId: saved[index]?.id })));
+            if (saved[0]) setSavedAnchor({ displayed: scheduleStart, original: saved[0].start_time });
             refreshTimeline();
-        } catch {
+        } catch (err: unknown) {
             // Roll back on error
             setItems(items);
-            showToast("Failed to remove program", false);
+            if (getApiErrorCode(err) === "epg_program_on_air") setScheduleConflict(getApiErrorMessage(err, "The current program cannot be removed while it is on air."));
+            else showToast(getApiErrorMessage(err, "Failed to remove program"), false);
         } finally {
             setRemovingIds((prev) => { const s = new Set(prev); s.delete(tempId); return s; });
             setSaving(false);
@@ -638,15 +661,17 @@ export default function EPGSchedulerPage() {
         setSaving(true);
         try {
             await saveEPGSchedule(channelId, {
-                schedule_start: localDatetimeToDate(scheduleStart).toISOString(),
+                schedule_start: savedAnchor?.displayed === scheduleStart ? savedAnchor.original : localDatetimeToDate(scheduleStart).toISOString(),
                 playout_mode: playoutMode,
                 programs: [],
             });
             refreshTimeline();
+            setSavedAnchor(null);
             showToast("Schedule cleared — all programs removed");
         } catch (err: unknown) {
             setItems(previousItems);
-            showToast(err instanceof Error ? err.message : "Failed to clear schedule", false);
+            if (getApiErrorCode(err) === "epg_program_on_air") setScheduleConflict(getApiErrorMessage(err, "The current program cannot be removed while it is on air."));
+            else showToast(getApiErrorMessage(err, "Failed to clear schedule"), false);
         } finally {
             setSaving(false);
         }
@@ -662,6 +687,7 @@ export default function EPGSchedulerPage() {
         setSaving(true);
         try {
             const payload: EPGScheduleProgramItem[] = items.map((item) => ({
+                id: item.programId,
                 video_id: item.video_id,
                 title: item.title,
                 description: item.description,
@@ -670,15 +696,18 @@ export default function EPGSchedulerPage() {
                 rating: item.rating,
                 thumbnail_url: item.thumbnail_url,
             }));
-            await saveEPGSchedule(channelId, {
-                schedule_start: localDatetimeToDate(scheduleStart).toISOString(),
+            const saved = await saveEPGSchedule(channelId, {
+                schedule_start: savedAnchor?.displayed === scheduleStart ? savedAnchor.original : localDatetimeToDate(scheduleStart).toISOString(),
                 playout_mode: playoutMode,
                 programs: payload,
             });
+            setItems(items.map((item, index) => ({ ...item, programId: saved[index]?.id })));
+            if (saved[0]) setSavedAnchor({ displayed: scheduleStart, original: saved[0].start_time });
             refreshTimeline();
             showToast(`Schedule saved — ${items.length} programs`);
         } catch (err: unknown) {
-            showToast(err instanceof Error ? err.message : "Failed to save schedule", false);
+            if (getApiErrorCode(err) === "epg_program_on_air") setScheduleConflict(getApiErrorMessage(err, "The current program cannot be removed while it is on air."));
+            else showToast(getApiErrorMessage(err, "Failed to save schedule"), false);
         } finally {
             setSaving(false);
         }
@@ -762,6 +791,7 @@ export default function EPGSchedulerPage() {
                     <div className="relative">
                     <input
                         type={canEditSchedule ? "datetime-local" : "date"}
+                        step={canEditSchedule ? 0.001 : undefined}
                         value={canEditSchedule ? scheduleStart : scheduleDate}
                         onChange={(e) => { if (e.target.value) setScheduleStart(canEditSchedule ? e.target.value : `${e.target.value}T00:00`); }}
                         disabled={!channelReady || saving || loadingExisting}
@@ -842,7 +872,7 @@ export default function EPGSchedulerPage() {
                             </div>
                         )}
                         {!videosLoading && videos.length === 0 && (
-                            <p className="text-xs text-muted-foreground text-center py-8">No active videos found</p>
+                            <p className="text-xs text-muted-foreground text-center py-8">No published videos found</p>
                         )}
                         {!videosLoading && videos.map((v) => (
                             <VideoItem key={v.id} video={v} onAdd={addVideo} />
@@ -1008,8 +1038,19 @@ export default function EPGSchedulerPage() {
                         void loadExistingSchedule(false);
                     }}
                     onClose={() => setShowImport(false)}
+                    onConflict={setScheduleConflict}
                 />
             )}
+
+            <AlertDialog open={!!scheduleConflict} onOpenChange={(open) => { if (!open) setScheduleConflict(null); }}>
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>Program is on air</AlertDialogTitle>
+                        <AlertDialogDescription>{scheduleConflict}</AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter><AlertDialogAction>OK</AlertDialogAction></AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
 
             {/* ── Toast ── */}
             {toast && (

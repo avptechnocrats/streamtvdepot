@@ -67,6 +67,7 @@ export interface EPGImportResult {
 // Batch schedule save
 
 export interface EPGScheduleProgramItem {
+    id?: string | null;
     video_id?: string | null;
     title: string;
     description?: string | null;
@@ -114,7 +115,7 @@ export async function listEPGPrograms(
 
 export async function listEPGTimeline(channelId: string, date: string): Promise<EPGProgramOut[]> {
     const res = await apiClient.get<{ programs: EPGProgramOut[] }>(
-        `/public/live-streams/${channelId}/epg`,
+        ENDPOINTS.admin.epgTimeline(channelId),
         { params: { date, days: 3 } },
     );
     return res.data.programs;

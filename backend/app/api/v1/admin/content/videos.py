@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from urllib.parse import unquote, urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -11,11 +11,23 @@ from app.core.database import get_db
 from app.core.dependencies import get_current_client_admin, get_current_client_admin_with_active_plan
 from app.core.storage import media_display_url
 from app.models.client.advertisement import Advertisement as AdvertisementModel
-from app.models.client.content import ContentPartner, ContentStatus, Category, Video, video_categories as video_categories_table
-from app.schemas.client.content import VideoCreate, VideoOut, VideoThumbnails, VideoUpdate
+from app.models.client.content import ContentPartner, ContentStatus, Category, EPGProgram, Video, video_categories as video_categories_table
+from app.schemas.client.content import BroadcastRights, VideoCreate, VideoOut, VideoThumbnails, VideoUpdate
 from .tags import resolve_tag_names
 
 router = APIRouter()
+
+def _record_broadcast_rights(declaration: dict | None, previous: dict | None, admin_id: uuid.UUID) -> dict:
+    if declaration is None:
+        return previous or {}
+    current = BroadcastRights.model_validate(previous or {}).model_dump()
+    if declaration == current:
+        return previous or {}
+    return {
+        **declaration,
+        "declared_by": str(admin_id) if declaration["permitted"] is not None else None,
+        "declared_at": datetime.now(timezone.utc).isoformat() if declaration["permitted"] is not None else None,
+    }
 
 # Fallback on-screen duration for display ads with no explicit duration_seconds — kept in sync
 # with DEFAULT_BANNER_DISPLAY_SECONDS in Client/components/ManagedVideoPlayer.tsx
@@ -238,6 +250,8 @@ async def list_trash_videos(
         .where(Video.client_id == admin._client_id, Video.deleted_at.is_not(None))
         .order_by(Video.deleted_at.desc())
     )
+    if admin.content_partner_id:
+        q = q.where(Video.partner_id == admin.content_partner_id)
     result = await db.execute(q)
     return _enrich_thumbnails(result.scalars().all())
 
@@ -265,6 +279,7 @@ async def create_video(
     # Resolve category slugs → Category ORM objects
     category_slugs = payload.categories or []
     data = _serialize_nested(payload.model_dump(exclude={"categories", "partner_id"}))
+    data["broadcast_rights"] = _record_broadcast_rights(data.get("broadcast_rights"), None, admin.id)
     data["tags"] = await resolve_tag_names(db, admin._client_id, payload.tags)
     data["partner_id"] = await _resolve_partner_id(payload.partner_id, admin, db)
     video = Video(client_id=admin._client_id, **data)
@@ -326,7 +341,7 @@ async def update_video(
             Video.id == video_id,
             Video.client_id == admin._client_id,
             Video.deleted_at.is_(None),
-        )
+        ).with_for_update()
     )
     video = result.scalar_one_or_none()
     if not video:
@@ -335,6 +350,33 @@ async def update_video(
         raise HTTPException(status_code=404, detail="Video not found")
 
     updates = payload.model_dump(exclude_unset=True)
+    if updates.get("status") == ContentStatus.DRAFT and video.status != ContentStatus.DRAFT:
+        scheduled = await db.scalar(
+            select(EPGProgram.id).where(
+                EPGProgram.client_id == admin._client_id,
+                EPGProgram.video_id == video.id,
+                or_(EPGProgram.playout_mode == "loop", EPGProgram.end_time > datetime.now(timezone.utc)),
+            ).limit(1)
+        )
+        if scheduled is None and video.title.strip():
+            legacy = await db.execute(
+                select(EPGProgram.duration_minutes).where(
+                    EPGProgram.client_id == admin._client_id,
+                    EPGProgram.video_id.is_(None),
+                    func.lower(func.trim(EPGProgram.title)) == video.title.strip().lower(),
+                    or_(EPGProgram.playout_mode == "loop", EPGProgram.end_time > datetime.now(timezone.utc)),
+                )
+            )
+            duration_minutes = (video.duration + 30) // 60 if video.duration else None
+            if any(not duration or duration_minutes is None or abs(duration - duration_minutes) <= 1 for duration in legacy.scalars().all()):
+                scheduled = True
+        if scheduled is not None:
+            raise HTTPException(status_code=409, detail={
+                "code": "video_scheduled_in_epg",
+                "message": "This video is used in a current or future channel schedule. Remove it from the schedule before saving it as a draft.",
+            })
+    if "broadcast_rights" in updates:
+        updates["broadcast_rights"] = _record_broadcast_rights(updates["broadcast_rights"], video.broadcast_rights, admin.id)
     if "tags" in updates:
         updates["tags"] = await resolve_tag_names(db, admin._client_id, updates["tags"])
     if "partner_id" in updates:
@@ -450,6 +492,8 @@ async def restore_video(
     video = result.scalar_one_or_none()
     if not video:
         raise HTTPException(status_code=404, detail="Video not found in trash")
+    if admin.content_partner_id and video.partner_id != admin.content_partner_id:
+        raise HTTPException(status_code=404, detail="Video not found in trash")
     video.deleted_at = None
     await db.flush()
     await db.refresh(video)
@@ -473,5 +517,7 @@ async def permanent_delete_video(
     )
     video = result.scalar_one_or_none()
     if not video:
+        raise HTTPException(status_code=404, detail="Video not found")
+    if admin.content_partner_id and video.partner_id != admin.content_partner_id:
         raise HTTPException(status_code=404, detail="Video not found")
     await db.delete(video)

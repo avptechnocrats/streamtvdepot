@@ -36,3 +36,11 @@ export function getApiErrorMessage(err: unknown, fallback: string): string {
 
     return fallback;
 }
+
+export function getApiErrorCode(err: unknown): string | null {
+    if (!err || typeof err !== "object") return null;
+    const detail = (err as ApiErrorShape).response?.data?.detail;
+    if (!detail || typeof detail !== "object" || Array.isArray(detail)) return null;
+    const code = (detail as { code?: unknown }).code;
+    return typeof code === "string" ? code : null;
+}

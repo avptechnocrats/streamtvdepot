@@ -1205,13 +1205,17 @@ async def list_public_videos(
 )
 async def get_public_video(
     video_id: str,
+    slug: str = Query(..., description="Client platform slug"),
     db: AsyncSession = Depends(get_db),
 ):
+    client = await _resolve_client(slug, db)
     result = await db.execute(
         select(Video).where(
             Video.id == video_id,
+            Video.client_id == client.id,
             Video.deleted_at.is_(None),
             Video.is_active.is_(True),
+            Video.status == ContentStatus.PUBLISHED,
         )
     )
     video = result.scalar_one_or_none()
@@ -1860,11 +1864,14 @@ async def get_public_ppv_event(
 )
 async def get_public_live_stream(
     stream_id: str,
+    slug: str = Query(..., description="Client platform slug"),
     db: AsyncSession = Depends(get_db),
 ):
+    client = await _resolve_client(slug, db)
     result = await db.execute(
         select(LiveStream).where(
             LiveStream.id == stream_id,
+            LiveStream.client_id == client.id,
             LiveStream.is_active.is_(True),
         )
     )
@@ -2068,12 +2075,26 @@ def _project_loop_epg(
 )
 async def get_public_live_stream_epg(
     stream_id: str,
+    slug: str = Query(..., description="Client platform slug"),
     date: str | None = Query(
         None,
         description="Start date YYYY-MM-DD (UTC). Defaults to today.",
     ),
     days: int = Query(1, ge=1, le=7, description="Number of days to return (1-7)"),
     db: AsyncSession = Depends(get_db),
+):
+    client = await _resolve_client(slug, db)
+    return await _get_live_stream_epg(stream_id, date, days, db, client_id=client.id)
+
+
+async def _get_live_stream_epg(
+    stream_id: str,
+    date: str | None,
+    days: int,
+    db: AsyncSession,
+    *,
+    client_id: uuid.UUID,
+    include_unpublished: bool = False,
 ):
     """
     Returns the EPG (program schedule) for a live-stream channel.
@@ -2087,6 +2108,7 @@ async def get_public_live_stream_epg(
     stream_result = await db.execute(
         select(LiveStream).where(
             LiveStream.id == stream_id,
+            LiveStream.client_id == client_id,
             LiveStream.is_active.is_(True),
         )
     )
@@ -2110,7 +2132,7 @@ async def get_public_live_stream_epg(
     # Fetch all programs for the channel
     prog_result = await db.execute(
         select(EPGProgram)
-        .where(EPGProgram.channel_id == stream_id)
+        .where(EPGProgram.channel_id == stream_id, EPGProgram.client_id == client_id)
         .order_by(EPGProgram.sort_order, EPGProgram.start_time)
     )
     programs = prog_result.scalars().all()
@@ -2118,12 +2140,29 @@ async def get_public_live_stream_epg(
     if not programs:
         return {"channel_id": stream_id, "programs": []}
 
+    available_video_ids: set[str] = set()
+    video_ids = {program.video_id for program in programs if program.video_id}
+    if video_ids and not include_unpublished:
+        videos_result = await db.execute(
+            select(Video.id).where(
+                Video.id.in_(video_ids),
+                Video.client_id == stream.client_id,
+                Video.deleted_at.is_(None),
+                Video.is_active.is_(True),
+                Video.status == ContentStatus.PUBLISHED,
+            )
+        )
+        available_video_ids = {str(video_id) for video_id in videos_result.scalars().all()}
+
+    def visible(program: dict) -> bool:
+        return include_unpublished or not program["video_id"] or program["video_id"] in available_video_ids
+
     # Determine playout mode from the first program (all programs in a schedule share a mode)
     playout_mode = programs[0].playout_mode if programs else "schedule"
 
     if playout_mode == "loop":
         projected = _project_loop_epg(list(programs), range_start, range_end)
-        return {"channel_id": stream_id, "programs": projected}
+        return {"channel_id": stream_id, "programs": [program for program in projected if visible(program)]}
 
     # schedule mode — filter by overlap with the requested range
     schedule_programs = []
@@ -2154,7 +2193,7 @@ async def get_public_live_stream_epg(
                 "updated_at": p.updated_at.isoformat() if p.updated_at else None,
             })
 
-    return {"channel_id": stream_id, "programs": schedule_programs}
+    return {"channel_id": stream_id, "programs": [program for program in schedule_programs if visible(program)]}
 
 
 async def _fetch_category_items(
