@@ -38,6 +38,7 @@ interface ManagedVideoPlayerProps {
     allowSeeking?: boolean;
     /** Seconds to seek to once after load — join a linear program at its live offset. */
     startAt?: number;
+    startAtWallClock?: number;
     immersiveControls?: boolean;
     title?: string;
     className?: string;
@@ -243,6 +244,7 @@ export default function ManagedVideoPlayer(props: ManagedVideoPlayerProps) {
                     autoPlay={props.autoPlay}
                     allowSeeking={props.allowSeeking}
                     startAt={props.startAt}
+                    startAtWallClock={props.startAtWallClock}
                     immersiveControls={props.immersiveControls}
                     title={props.title}
                     onClose={props.onClose}
