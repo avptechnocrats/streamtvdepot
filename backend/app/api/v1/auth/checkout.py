@@ -32,7 +32,7 @@ from app.core.invoice_generator import generate_billing_receipt_pdf
 from app.core.payment_gateways import get_active_payment_gateway_config
 from app.api.v1.auth.user import _detect_country
 from app.models.client.coupon import Coupon, CouponUsage
-from app.models.client.content import Audio, PPVEvent, Series, Video
+from app.models.client.content import Audio, ContentStatus, PPVEvent, Series, Video
 from app.models.client.payment import Invoice, Payment, PaymentMethod, PaymentStatus
 from app.models.client.subscription import (
     ClientSubscriptionPlan,
@@ -1251,6 +1251,7 @@ async def initiate_checkout(
                 Video.client_id == client.id,
                 Video.deleted_at.is_(None),
                 Video.is_active.is_(True),
+                Video.status == ContentStatus.PUBLISHED,
             )
         )).scalar_one_or_none()
         audio = None if video else (await db.execute(

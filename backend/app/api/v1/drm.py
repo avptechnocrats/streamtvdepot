@@ -33,7 +33,7 @@ from app.api.v1.auth.user_subscriptions import get_content_access
 from app.core.database import get_db
 from app.core.dependencies import get_current_end_user_optional
 from app.core.drm import create_key_access_token, decrypt_key, verify_key_access_token
-from app.models.client.content import Video
+from app.models.client.content import ContentStatus, Video
 
 router = APIRouter()
 
@@ -91,7 +91,7 @@ async def deliver_drm_key(
         select(Video).where(Video.id == vid_uuid, Video.deleted_at.is_(None)).execution_options(partner_admin_preview=preview)
     )
     video = result.scalar_one_or_none()
-    if not video or not video.drm_key_encrypted:
+    if not video or (not preview and video.status != ContentStatus.PUBLISHED) or not video.drm_key_encrypted:
         raise HTTPException(status_code=404, detail="DRM key not found for this video.")
 
     # ── Free videos: skip token check entirely ────────────────────────────────
@@ -177,7 +177,7 @@ async def get_user_drm_key_token(
         raise HTTPException(status_code=404, detail="Invalid video ID.")
 
     result = await db.execute(
-        select(Video).where(Video.id == vid_uuid, Video.deleted_at.is_(None))
+        select(Video).where(Video.id == vid_uuid, Video.deleted_at.is_(None), Video.status == ContentStatus.PUBLISHED)
     )
     video = result.scalar_one_or_none()
     if not video or not video.drm_key_encrypted:

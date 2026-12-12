@@ -363,6 +363,16 @@ class VideoThumbnails(BaseModel):
         return self
 
 
+class BroadcastRights(BaseModel):
+    permitted: bool | None = None
+    evidence_reference: str | None = Field(default=None, max_length=1000)
+
+
+class BroadcastRightsOut(BroadcastRights):
+    declared_by: uuid.UUID | None = None
+    declared_at: datetime | None = None
+
+
 class VideoCreate(ContentTagFields):
     title: str
     slug: str
@@ -377,6 +387,7 @@ class VideoCreate(ContentTagFields):
     cast_crew: list[CastCrewMember] = Field(default_factory=list)
     related_video_ids: list[str] = Field(default_factory=list)
     geo_fencing: GeoFencing = Field(default_factory=GeoFencing)
+    broadcast_rights: BroadcastRights | None = None
     intro_times: IntroTimes = Field(default_factory=IntroTimes)
     is_featured: bool = False
     is_active: bool = True
@@ -413,6 +424,7 @@ class VideoUpdate(ContentTagFields):
     cast_crew: list[CastCrewMember] | None = None
     related_video_ids: list[str] | None = None
     geo_fencing: GeoFencing | None = None
+    broadcast_rights: BroadcastRights | None = None
     intro_times: IntroTimes | None = None
     is_featured: bool | None = None
     is_active: bool | None = None
@@ -450,6 +462,7 @@ class VideoOut(ContentTagFields):
     cast_crew: list[CastCrewMember] = Field(default_factory=list)
     related_video_ids: list[str] = Field(default_factory=list)
     geo_fencing: GeoFencing = Field(default_factory=GeoFencing)
+    broadcast_rights: BroadcastRightsOut = Field(default_factory=BroadcastRightsOut)
     intro_times: IntroTimes = Field(default_factory=IntroTimes)
     is_featured: bool
     is_active: bool
@@ -1249,6 +1262,7 @@ class EPGImportResult(BaseModel):
 
 class EPGScheduleProgramItem(BaseModel):
     """A single program item in a batch schedule save request."""
+    id: uuid.UUID | None = None
     video_id: uuid.UUID | None = None
     title: str
     description: str | None = None

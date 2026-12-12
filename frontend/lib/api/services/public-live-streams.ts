@@ -4,7 +4,7 @@
  * No authentication required. Slug is sent via the global X-Client-Slug header.
  */
 
-import apiClient from "../client";
+import apiClient, { getClientSlug } from "../client";
 import { ENDPOINTS } from "../endpoints";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -81,9 +81,10 @@ export async function getPublicLiveStreamEPG(
     streamId: string,
     params?: { date?: string; days?: number },
 ): Promise<PublicEPGResponse> {
+    const slug = getClientSlug();
     const res = await apiClient.get<PublicEPGResponse>(
         ENDPOINTS.public.liveStreamEpg(streamId),
-        { params },
+        { params: { ...params, ...(slug ? { slug } : {}) } },
     );
     return res.data;
 }

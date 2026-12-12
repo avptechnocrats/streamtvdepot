@@ -59,7 +59,7 @@ from app.core.mediaconvert import (
     invalidate_cloudfront_hls,
     is_preview_profile,
 )
-from app.models.client.content import MediaAsset, MediaAssetRendition, Video, TranscodeJob
+from app.models.client.content import ContentStatus, MediaAsset, MediaAssetRendition, Video, TranscodeJob
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -702,7 +702,7 @@ async def get_drm_key_token(
     video = await _get_video_for_client(video_id, admin._client_id, db)
 
     # No authorization token is needed at all for free, non-DRM videos.
-    if not video.drm_key_encrypted and video.access_type == "free":
+    if not video.drm_key_encrypted and video.access_type == "free" and video.status == ContentStatus.PUBLISHED:
         raise HTTPException(status_code=404, detail="This video does not require a playback token.")
 
     token = create_key_access_token(

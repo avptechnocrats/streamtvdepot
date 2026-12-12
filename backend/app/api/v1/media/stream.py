@@ -242,13 +242,14 @@ async def _get_active_video(video_id: str, token: str | None, db: AsyncSession) 
         except ValueError:
             pass
 
-    result = await db.execute(
-        select(Video).where(
-            Video.id == vid_uuid,
-            Video.is_active.is_(True),
-            Video.deleted_at.is_(None),
-        ).execution_options(partner_admin_preview=preview)
+    query = select(Video).where(
+        Video.id == vid_uuid,
+        Video.is_active.is_(True),
+        Video.deleted_at.is_(None),
     )
+    if not preview:
+        query = query.where(Video.status == ContentStatus.PUBLISHED)
+    result = await db.execute(query.execution_options(partner_admin_preview=preview))
     video = result.scalar_one_or_none()
     if not video:
         raise HTTPException(status_code=404, detail="Stream not available.")
@@ -507,6 +508,7 @@ async def _get_trailer_manifest_key(video_id: str, db: AsyncSession) -> str:
             Video.id == vid_uuid,
             Video.is_active.is_(True),
             Video.deleted_at.is_(None),
+            Video.status == ContentStatus.PUBLISHED,
         )
     )
     video = result.scalar_one_or_none()

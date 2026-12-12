@@ -273,6 +273,7 @@ class Video(Base, UUIDMixin, TimestampMixin, ContentTagMixin):
         JSONB, nullable=False,
         default=lambda: {"blocked_countries": [], "allowed_countries": []},
     )
+    broadcast_rights: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     intro_times: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     is_featured: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)

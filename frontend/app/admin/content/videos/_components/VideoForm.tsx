@@ -21,7 +21,7 @@ import ContentTagPicker from "@/components/content/ContentTagPicker";
 import VideoPlayer from "@/components/VideoPlayer";
 import { getDrmKeyToken, getTranscodeStatus, getTrailerTranscodeStatus, triggerTranscode, triggerTrailerTranscode, type TrailerStatusResponse } from "@/lib/api/transcoding";
 import { uploadAssetToS3 } from "@/lib/upload/s3-upload";
-import { getApiErrorMessage } from "@/lib/api/error-utils";
+import { getApiErrorCode, getApiErrorMessage } from "@/lib/api/error-utils";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogFooter, AlertDialogTitle, AlertDialogDescription, AlertDialogAction, AlertDialogCancel } from "@/components/ui/alert-dialog";
 
@@ -46,6 +46,7 @@ const COUNTRIES = [
     { code: "NO", name: "Norway" }, { code: "PK", name: "Pakistan" },
     { code: "ID", name: "Indonesia" }, { code: "TR", name: "Turkey" },
     { code: "AR", name: "Argentina" }, { code: "CO", name: "Colombia" },
+    { code: "GY", name: "Guyana" },
     { code: "SG", name: "Singapore" }, { code: "MY", name: "Malaysia" },
     { code: "TH", name: "Thailand" }, { code: "PH", name: "Philippines" },
 ];
@@ -105,6 +106,10 @@ export const videoFormSchema = z.object({
     geo_fencing: z.object({
         blocked_countries: z.array(z.string()),
         allowed_countries: z.array(z.string()),
+    }),
+    broadcast_rights: z.object({
+        status: z.enum(["undeclared", "permitted", "not_permitted"]),
+        evidence_reference: z.string().max(1000),
     }),
 
     // Intro / Skip times
@@ -280,6 +285,10 @@ export function videoToFormValues(v: VideoOut): VideoFormValues {
         cast_crew: v.cast_crew,
         related_video_ids: v.related_video_ids,
         geo_fencing: v.geo_fencing,
+        broadcast_rights: {
+            status: v.broadcast_rights?.permitted === true ? "permitted" : v.broadcast_rights?.permitted === false ? "not_permitted" : "undeclared",
+            evidence_reference: v.broadcast_rights?.evidence_reference ?? "",
+        },
         intro_times: v.intro_times,
         is_featured: v.is_featured,
         is_active: v.is_active,
@@ -372,6 +381,7 @@ const FIELD_TAB_MAP: Record<string, { group: "basic" | "access" | "media"; tab: 
     access_type: { group: "access", tab: "access" },
     rental_plan_id: { group: "access", tab: "access" },
     geo_fencing: { group: "access", tab: "geo" },
+    broadcast_rights: { group: "access", tab: "rights" },
     publish_option: { group: "access", tab: "visibility" },
     publish_at: { group: "access", tab: "visibility" },
     video_url: { group: "media", tab: "video" },
@@ -1127,6 +1137,7 @@ const DEFAULT_FORM_VALUES: VideoFormValues = {
     cast_crew: [],
     related_video_ids: [],
     geo_fencing: { blocked_countries: [], allowed_countries: [] },
+    broadcast_rights: { status: "undeclared", evidence_reference: "" },
     intro_times: {
         skip_start_time: null, skip_end_time: null,
         recap_start_time: null, recap_end_time: null,
@@ -1176,6 +1187,7 @@ export function VideoForm({ mode, videoId, defaultValues, previewVideo }: VideoF
     const transcodeTriggeredUrlRef = useRef<string | null>(null);
     const originalVideoUrlRef = useRef<string>(defaultValues?.video_url ?? "");
     const [savingDraft, setSavingDraft] = useState(false);
+    const [scheduleConflict, setScheduleConflict] = useState<string | null>(null);
     // Controlled tab groups so an invalid submit can jump straight to the tab holding the error
     const [basicTab, setBasicTab] = useState("basic");
     const [accessTab, setAccessTab] = useState("access");
@@ -1290,6 +1302,7 @@ export function VideoForm({ mode, videoId, defaultValues, previewVideo }: VideoF
         getValues,
         setValue,
         setError,
+        trigger,
         formState: { errors, isSubmitting },
     } = useForm<VideoFormValues>({
         resolver: zodResolver(videoFormSchema),
@@ -1535,6 +1548,11 @@ export function VideoForm({ mode, videoId, defaultValues, previewVideo }: VideoF
             if (!data.slug.trim()) setError("slug", { message: "Slug is required" });
             return;
         }
+        if (!(await trigger("broadcast_rights"))) {
+            setAccessTab("rights");
+            toast({ title: "Check broadcast rights", description: "Review the declaration before saving.", variant: "destructive" });
+            return;
+        }
         // A cue-point ad can never outlast (or start after) the video it's pinned to
         for (const cue of data.advertisement.cue_points) {
             const ad = advertisementInventory.find((item) => item.id === cue.advertisement_id);
@@ -1577,6 +1595,10 @@ export function VideoForm({ mode, videoId, defaultValues, previewVideo }: VideoF
             geo_fencing: {
                 blocked_countries: data.geo_fencing.blocked_countries ?? [],
                 allowed_countries: data.geo_fencing.allowed_countries ?? [],
+            },
+            broadcast_rights: {
+                permitted: data.broadcast_rights.status === "undeclared" ? null : data.broadcast_rights.status === "permitted",
+                evidence_reference: data.broadcast_rights.status === "permitted" ? data.broadcast_rights.evidence_reference.trim() || null : null,
             },
             intro_times: {
                 skip_start_time: data.intro_times.skip_start_time ?? null,
@@ -1651,6 +1673,9 @@ export function VideoForm({ mode, videoId, defaultValues, previewVideo }: VideoF
                 savedVideo = await createVideo(payload);
                 persistedVideoIdRef.current = savedVideo.id;
             }
+            if (payload.broadcast_rights?.permitted !== null && !savedVideo.broadcast_rights) {
+                throw new Error("Video saved, but broadcast rights were not saved. The server must be updated before declaring rights.");
+            }
 
             // Auto-trigger MediaConvert transcoding if a video file is present AND content changed.
             // In CREATE mode: always fire when video_url is set.
@@ -1687,9 +1712,13 @@ export function VideoForm({ mode, videoId, defaultValues, previewVideo }: VideoF
             }
         } catch (err: unknown) {
             const message = getApiErrorMessage(err, "Failed to save video");
-            setError("root", { message });
-            // The inline banner sits above a fixed footer and can be missed on a long form — always surface a toast too.
-            toast({ title: "Could not save video", description: message, variant: "destructive" });
+            if (getApiErrorCode(err) === "video_scheduled_in_epg") {
+                setScheduleConflict(message);
+            } else {
+                setError("root", { message });
+                // The inline banner sits above a fixed footer and can be missed on a long form — always surface a toast too.
+                toast({ title: "Could not save video", description: message, variant: "destructive" });
+            }
         } finally {
             if (targetStatus === "draft") setSavingDraft(false);
         }
@@ -1707,7 +1736,7 @@ export function VideoForm({ mode, videoId, defaultValues, previewVideo }: VideoF
 
                         {/* ── Tab Group 1 ─────────────────────────────────────── */}
                         <Tabs value={basicTab} onValueChange={setBasicTab} className="w-full">
-                            <TabsList className="mb-4">
+                            <TabsList className="mb-4 flex h-auto flex-wrap justify-start gap-1">
                                 <TabsTrigger value="basic" className="flex items-center gap-2">
                                     <FileText size={14} />
                                     Basic Information
@@ -2325,6 +2354,10 @@ export function VideoForm({ mode, videoId, defaultValues, previewVideo }: VideoF
                                     <Globe size={14} />
                                     Geo Fencing
                                 </TabsTrigger>
+                                <TabsTrigger value="rights" className="flex items-center gap-2">
+                                    <FileText size={14} />
+                                    Broadcast Rights
+                                </TabsTrigger>
                                 <TabsTrigger value="visibility" className="flex items-center gap-2">
                                     <Eye size={14} />
                                     Visibility
@@ -2403,6 +2436,26 @@ export function VideoForm({ mode, videoId, defaultValues, previewVideo }: VideoF
                                         />
                                     </div>
                                     <p className="text-[11px] text-muted-foreground">Leave empty for worldwide access.</p>
+                                </section>
+                            </TabsContent>
+
+                            <TabsContent value="rights">
+                                <section className="rounded-2xl border border-border bg-card p-6 space-y-4">
+                                    <SectionHeading>Broadcast Rights</SectionHeading>
+                                    <div className="space-y-1">
+                                        <label htmlFor="broadcast-status" className="block text-xs font-semibold text-muted-foreground">Linear broadcast permission</label>
+                                        <select id="broadcast-status" {...register("broadcast_rights.status")} className={selectCls()}>
+                                            <option value="undeclared">Not declared</option>
+                                            <option value="permitted">Permitted</option>
+                                            <option value="not_permitted">Not permitted</option>
+                                        </select>
+                                        <p className="text-xs text-muted-foreground">A declaration by your organization; it does not verify a contract.</p>
+                                    </div>
+                                    <div className="space-y-1">
+                                        <label htmlFor="broadcast-evidence" className="block text-xs font-semibold text-muted-foreground">Contract reference (optional)</label>
+                                        <input id="broadcast-evidence" {...register("broadcast_rights.evidence_reference")} className={inputCls(!!errors.broadcast_rights?.evidence_reference)} />
+                                        <FieldError msg={errors.broadcast_rights?.evidence_reference?.message} />
+                                    </div>
                                 </section>
                             </TabsContent>
 
@@ -2682,6 +2735,16 @@ export function VideoForm({ mode, videoId, defaultValues, previewVideo }: VideoF
                     </button>
                 </div>
             </form>
+
+            <AlertDialog open={!!scheduleConflict} onOpenChange={(open) => { if (!open) setScheduleConflict(null); }}>
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogTitle>Video is scheduled</AlertDialogTitle>
+                        <AlertDialogDescription>{scheduleConflict}</AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter><AlertDialogAction>OK</AlertDialogAction></AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
 
             <AlertDialog open={!!confirmReplaceBreaks} onOpenChange={(open) => { if (!open) setConfirmReplaceBreaks(null); }}>
                 <AlertDialogContent>

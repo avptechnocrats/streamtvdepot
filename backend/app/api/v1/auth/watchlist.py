@@ -85,11 +85,21 @@ async def get_watchlist(
     # Enrich with video details
     video_ids = [item.video_id for item in items]
     video_map: dict[uuid.UUID, Video] = {}
+    unpublished_video_ids: set[uuid.UUID] = set()
     if video_ids:
+        unpublished_result = await db.execute(
+            select(Video.id).where(
+                Video.id.in_(video_ids),
+                Video.client_id == current_user._client_id,
+                Video.status != ContentStatus.PUBLISHED,
+            ).execution_options(partner_admin_preview=True)
+        )
+        unpublished_video_ids = set(unpublished_result.scalars().all())
         videos_result = await db.execute(
             select(Video).where(Video.id.in_(video_ids), Video.client_id == current_user._client_id)
         )
-        video_map = {v.id: v for v in videos_result.scalars().all()}
+        videos = videos_result.scalars().all()
+        video_map = {video.id: video for video in videos if video.status == ContentStatus.PUBLISHED}
 
     channel_map: dict[uuid.UUID, LiveStream] = {}
     if video_ids:
@@ -103,7 +113,7 @@ async def get_watchlist(
             select(Series).where(Series.id.in_(video_ids), Series.client_id == current_user._client_id)
         )
         series_map = {series.id: series for series in series_result.scalars().all()}
-    return [_watchlist_output(item, video_map.get(item.video_id) or channel_map.get(item.video_id) or series_map.get(item.video_id)) for item in items]
+    return [_watchlist_output(item, video_map.get(item.video_id) or channel_map.get(item.video_id) or series_map.get(item.video_id)) for item in items if item.video_id not in unpublished_video_ids]
 
 
 @router.post("", response_model=WatchlistItemOut, status_code=status.HTTP_201_CREATED,
@@ -117,6 +127,8 @@ async def add_to_watchlist(
     filters = [content_model.id == payload.video_id, content_model.client_id == current_user._client_id, content_model.is_active.is_(True)]
     if payload.content_type == "series":
         filters.extend([Series.deleted_at.is_(None), Series.status == ContentStatus.PUBLISHED])
+    elif payload.content_type == "video":
+        filters.extend([Video.deleted_at.is_(None), Video.status == ContentStatus.PUBLISHED])
     content_result = await db.execute(
         select(content_model).where(*filters)
     )
