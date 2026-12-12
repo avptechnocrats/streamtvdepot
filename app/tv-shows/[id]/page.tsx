@@ -26,11 +26,19 @@ function categoryLabel(slug: string): string {
     return slug.replace(/-/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
+function PlayerLoading({ label }: { label: string }) {
+    return (
+        <div role="status" aria-label={label} className="aspect-video w-full bg-secondary/30 flex flex-col items-center justify-center gap-3 text-white/80">
+            <Loader2 size={32} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+            <span className="text-sm font-medium">{label}</span>
+        </div>
+    );
+}
 
 // VideoPlayer uses video.js which requires browser APIs — disable SSR
-const VideoPlayer = dynamic(() => import("@/components/VideoPlayer"), { ssr: false });
-const ManagedVideoPlayer = dynamic(() => import("@/components/ManagedVideoPlayer"), { ssr: false });
-const ManagedLivePlayer = dynamic(() => import("@/components/ManagedLivePlayer"), { ssr: false });
+const VideoPlayer = dynamic(() => import("@/components/VideoPlayer"), { ssr: false, loading: () => <PlayerLoading label="Loading player..." /> });
+const ManagedVideoPlayer = dynamic(() => import("@/components/ManagedVideoPlayer"), { ssr: false, loading: () => <PlayerLoading label="Loading player..." /> });
+const ManagedLivePlayer = dynamic(() => import("@/components/ManagedLivePlayer"), { ssr: false, loading: () => <PlayerLoading label="Loading player..." /> });
 
 // ─── Skeleton ─────────────────────────────────────────────────────────────────
 
@@ -39,7 +47,7 @@ function ChannelDetailSkeleton() {
         <>
             <div className="w-full bg-black px-4 pt-16 sm:px-6 lg:px-14">
                 <div className="mx-auto max-w-[100rem]">
-                    <div className="aspect-video w-full bg-secondary/30 animate-pulse" />
+                    <PlayerLoading label="Loading channel..." />
                 </div>
             </div>
             <div className="px-4 sm:px-6 lg:px-14">
@@ -161,10 +169,6 @@ export default function ChannelDetailPage() {
     }, [channel, tenantName]);
 
     useEffect(() => {
-        setPlaybackError(null);
-    }, [channel?.id]);
-
-    useEffect(() => {
         const t = setInterval(() => setNowMs(Date.now()), 30_000);
         return () => clearInterval(t);
     }, []);
@@ -177,20 +181,25 @@ export default function ChannelDetailPage() {
         retry: 1,
     });
 
-    const { data: epgData } = useQuery({
-        queryKey: ["channel-epg-now", id],
-        queryFn: () => getChannelEpg(id, undefined, 1),
+    const { data: epgData, dataUpdatedAt: epgUpdatedAt, isLoading: epgLoading } = useQuery({
+        queryKey: ["channel-epg-now", id, 2],
+        queryFn: () => getChannelEpg(id, undefined, 2),
         enabled: !!id,
         staleTime: 30_000,
         refetchInterval: 60_000,
         retry: 1,
     });
 
+    const scheduleNowMs = Math.max(nowMs, epgUpdatedAt);
     const currentProgram = (epgData?.programs ?? []).find((p) => {
         const s = new Date(p.start_time).getTime();
         const e = new Date(p.end_time).getTime();
-        return s <= nowMs && e > nowMs;
+        return s <= scheduleNowMs && e > scheduleNowMs;
     });
+
+    useEffect(() => {
+        setPlaybackError(null);
+    }, [channel?.id, currentProgram?.id, currentProgram?.start_time]);
 
     // Advance to the next program precisely when the current one ends, rather
     // than waiting for the 30s clock tick — keeps linear transitions crisp.
@@ -206,19 +215,16 @@ export default function ChannelDetailPage() {
         return () => clearTimeout(t);
     }, [currentProgram]);
 
-    const { data: currentProgramVideo } = useQuery({
+    const { data: currentProgramVideo, isLoading: programVideoLoading } = useQuery({
         queryKey: ["epg-program-video", currentProgram?.video_id],
         queryFn: () => getVideo(currentProgram!.video_id as string),
         enabled: !!currentProgram?.video_id,
         staleTime: 60_000,
-        // Keep the outgoing program on screen until the next one resolves so the
-        // linear transition never flashes the raw live feed or a black frame.
-        placeholderData: (prev) => prev,
         retry: 1,
     });
 
     // Compatibility fallback for older EPG rows saved before video_id existed.
-    const { data: legacyProgramMatches } = useQuery({
+    const { data: legacyProgramMatches, isLoading: legacyProgramLoading } = useQuery({
         queryKey: ["epg-program-video-legacy", currentProgram?.title],
         queryFn: () => listVideos({ search: currentProgram!.title, page_size: 20, is_active: true }),
         enabled: !!currentProgram && !currentProgram.video_id,
@@ -242,12 +248,6 @@ export default function ChannelDetailPage() {
         scheduledVideo?.video_url ||
         null;
     const playbackVideoId = scheduledVideo?.id;
-
-    // Join the current program at its already-elapsed offset so all viewers see
-    // the same point in the schedule (broadcast-style linear playback).
-    const joinOffsetSeconds = currentProgram
-        ? Math.max(0, Math.floor((nowMs - new Date(currentProgram.start_time).getTime()) / 1000))
-        : undefined;
 
     if (isLoading) return <ChannelDetailSkeleton />;
 
@@ -286,7 +286,7 @@ export default function ChannelDetailPage() {
         .filter((c) => c.id !== channel.id && !sharesCategory(c))
         .slice(0, 12);
     const guideChannels = (allChannels ?? []).filter(
-        (c) => c.source === "rtmp" || c.source === "srt",
+        (c) => c.source === "rtmp" || c.source === "srt" || c.source === "external",
     );
 
     const isFree = channel.access_type === "free";
@@ -301,6 +301,9 @@ export default function ChannelDetailPage() {
     const canAttemptPlayback =
         hasPlayableUrl &&
         (!!scheduledVideoPlaybackSrc || channel.source === "external" || channel.stream_status === "live");
+    const awaitingScheduledPlayback = currentProgram
+        ? !scheduledVideoPlaybackSrc && (programVideoLoading || legacyProgramLoading)
+        : !canAttemptPlayback && epgLoading;
 
     return (
         <>
@@ -322,7 +325,9 @@ export default function ChannelDetailPage() {
 
                     {canPlay ? (
                         /* Free content or a paid channel with verified access */
-                        canAttemptPlayback && !playbackError ? (
+                        awaitingScheduledPlayback && !playbackError ? (
+                            <PlayerLoading label="Loading channel..." />
+                        ) : canAttemptPlayback && !playbackError ? (
                             managedLive ? (
                                 <ManagedLivePlayer
                                     channelId={channel.id}
@@ -332,10 +337,11 @@ export default function ChannelDetailPage() {
                                 />
                             ) : playbackVideoId ? (
                                 <ManagedVideoPlayer
+                                    key={`${channel.id}-${currentProgram?.id}-${currentProgram?.start_time}`}
                                     fallbackSrc={playbackSrc as string}
                                     videoId={playbackVideoId}
                                     channelId={channel.id}
-                                    startAt={joinOffsetSeconds}
+                                    startAtWallClock={currentProgram ? new Date(currentProgram.start_time).getTime() : undefined}
                                     poster={poster}
                                     autoPlay
                                     allowSeeking={false}
@@ -456,7 +462,7 @@ export default function ChannelDetailPage() {
                         <div>
                             <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Status</p>
                             <p className="text-sm font-semibold text-foreground">
-                                {channel.is_live ? "Live Now" : "Offline"}
+                                {channel.is_live ? "Live Now" : "Live-Offline"}
                             </p>
                         </div>
                     </div>

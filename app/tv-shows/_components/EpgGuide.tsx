@@ -292,6 +292,7 @@ export default function EpgGuide({ channels, embedded = false }: EpgGuideProps) 
     const [now, setNow] = useState(() => new Date());
     const [windowStart, setWindowStart] = useState(() => roundDownToSlot(new Date()));
     const [isDragging, setIsDragging] = useState(false);
+    const [hasLoadedGuide, setHasLoadedGuide] = useState(false);
     const gridRef = useRef<HTMLDivElement>(null);
     const timeHeaderRef = useRef<HTMLDivElement>(null);
     const dragStartX = useRef(0);
@@ -328,12 +329,19 @@ export default function EpgGuide({ channels, embedded = false }: EpgGuideProps) 
     });
 
     const isLoading = epgQueries.some((q) => q.isLoading);
+    const showInitialSkeleton = !hasLoadedGuide && isLoading;
+    const hasErrors = epgQueries.some((query) => query.isError);
+
+    useEffect(() => {
+        if (channels.length > 0 && !isLoading) setHasLoadedGuide(true);
+    }, [channels.length, isLoading]);
+
     const queriesByChannel = new Map(queryChannels.map((channel, index) => [channel.id, epgQueries[index]]));
     const guideChannels = channels.flatMap((channel) => {
         const query = queriesByChannel.get(channel.id);
         const programs = query?.data?.programs ?? [];
         const loading = query?.isPending ?? true;
-        const failed = query?.isError ?? false;
+        const failed = !!query?.isError && !query.data;
         return channel.source === "external" && programs.length === 0 ? [] : [{ channel, programs, loading, failed }];
     });
 
@@ -401,7 +409,7 @@ export default function EpgGuide({ channels, embedded = false }: EpgGuideProps) 
                 timeHeaderRef.current.scrollLeft = gridRef.current.scrollLeft;
             }
         }
-    }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    }, [showInitialSkeleton]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const windowTotalPx = windowHours * 60 * MIN_PX;
 
@@ -418,6 +426,14 @@ export default function EpgGuide({ channels, embedded = false }: EpgGuideProps) 
                 </div>
                 <div className="flex items-center gap-2">
                     {isLoading && <RefreshCw size={14} className="text-muted-foreground animate-spin" />}
+                    {hasErrors && <button
+                        onClick={() => epgQueries.forEach((query) => { if (query.isError) void query.refetch(); })}
+                        className="p-1.5 rounded-md border border-border/50 text-muted-foreground hover:text-foreground hover:bg-surface-hover transition-colors"
+                        aria-label="Retry unavailable schedules"
+                        title="Retry unavailable schedules"
+                    >
+                        <RefreshCw size={16} />
+                    </button>}
                     <button
                         onClick={() => shiftWindow(-0.5)}
                         className="p-1.5 rounded-md border border-border/50 text-muted-foreground hover:text-foreground hover:bg-surface-hover transition-colors"
@@ -475,14 +491,20 @@ export default function EpgGuide({ channels, embedded = false }: EpgGuideProps) 
 
                 {/* Channel rows */}
                 <div className="relative">
-                    {guideChannels.length === 0 ? (
+                    {showInitialSkeleton ? (
+                        <div role="status" aria-label="Loading TV guide" className="w-full" aria-busy="true">
+                            {Array.from({ length: Math.min(Math.max(channels.length, 3), 8) }, (_, row) => (
+                                <div key={row} className="flex h-14 items-center gap-3 border-b border-border/30 px-3" aria-hidden="true">
+                                    <Skeleton className="h-9 w-9 flex-shrink-0 motion-reduce:animate-none" />
+                                    <Skeleton className="h-3 w-24 flex-shrink-0 motion-reduce:animate-none" />
+                                    <Skeleton className="h-10 flex-1 motion-reduce:animate-none" />
+                                </div>
+                            ))}
+                        </div>
+                    ) : guideChannels.length === 0 ? (
                         <div className="flex flex-col items-center justify-center py-16 text-muted-foreground gap-3">
-                            {isLoading ? <div role="status" aria-label="Loading TV guide" className="w-full space-y-3 px-4">
-                                {[0, 1, 2].map((row) => <Skeleton key={row} className="h-14 w-full motion-reduce:animate-none" aria-hidden="true" />)}
-                            </div> : <>
-                                <Tv size={40} className="opacity-30" />
-                                <p className="text-sm">{epgQueries.some((query) => query.isError) ? "Unable to load TV guide" : "No channels with EPG available for this period"}</p>
-                            </>}
+                            <Tv size={40} className="opacity-30" />
+                            <p className="text-sm">{hasErrors ? "Unable to load TV guide" : "No channels with EPG available for this period"}</p>
                         </div>
                     ) : (
                         <div

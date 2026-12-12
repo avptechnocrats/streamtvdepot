@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Loader2 } from "lucide-react";
 import { HOME_BANNER_QUERY_KEY } from "@/hooks/use-banner-videos";
 import { useThemeSettings } from "@/hooks/use-theme-settings";
 import { useTheme } from "@/hooks/use-theme";
@@ -60,9 +61,10 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         <div className="min-h-screen bg-background">
             <Navbar />
             {loading ? (
-                <div aria-busy="true" aria-label="Loading site">
-                    <div role="status" className="sr-only">Loading site</div>
-                </div>
+                <main role="status" aria-label="Loading site" aria-busy="true" className="flex min-h-[60vh] flex-col items-center justify-center gap-3 px-4 text-muted-foreground">
+                    <Loader2 size={32} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                    <span className="text-sm font-medium">Loading...</span>
+                </main>
             ) : (
                 <>
                     {children}

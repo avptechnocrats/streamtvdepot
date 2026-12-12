@@ -139,6 +139,7 @@ export interface VideoPlayerProps {
      * outside the media duration.
      */
     startAt?: number;
+    startAtWallClock?: number;
     /** WebVTT / SRT subtitle/caption tracks */
     tracks?: SubtitleTrack[];
     /** IMA3 / VAST / VPAID / VMAP ad configuration. Omit to skip ads entirely. */
@@ -272,6 +273,7 @@ export default function VideoPlayer({
     immersiveControls = false,
     allowSeeking = true,
     startAt,
+    startAtWallClock,
     tracks = [],
     adConfig,
     initialBandwidth,
@@ -572,6 +574,7 @@ export default function VideoPlayer({
             }
             localPlayer = player;
             playerRef.current = player;
+            lastPlaybackTimeRef.current = 0;
             if (!allowSeeking) {
                 player.on("timeupdate", () => {
                     lastPlaybackTimeRef.current = player.currentTime() ?? lastPlaybackTimeRef.current;
@@ -655,11 +658,15 @@ export default function VideoPlayer({
             // Linear channel: join the current program at its already-elapsed offset
             // so every viewer sees the same point, like real broadcast TV. Applied
             // once after metadata is known and only when the offset is within range.
-            if (startAt && startAt > 0) {
+            if ((startAt && startAt > 0) || startAtWallClock !== undefined) {
                 player.one("loadedmetadata", () => {
                     const dur = player.duration() ?? 0;
-                    if (dur > 0 && startAt < dur - 1) {
-                        try { player.currentTime(startAt); } catch { /* ignore */ }
+                    const target = startAtWallClock !== undefined && Number.isFinite(startAtWallClock)
+                        ? Math.min(Math.max(0, (Date.now() - startAtWallClock) / 1000), Math.max(0, dur - 0.25))
+                        : startAt ?? 0;
+                    if (dur > 0 && target > 0 && target < dur) {
+                        lastPlaybackTimeRef.current = target;
+                        try { player.currentTime(target); } catch { /* ignore */ }
                     }
                 });
             }
