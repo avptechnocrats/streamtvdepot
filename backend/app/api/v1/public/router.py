@@ -24,7 +24,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import lazyload, selectinload
 
 from app.core.config import settings
 from app.core.database import get_db
@@ -806,7 +806,7 @@ async def list_public_categories(
 ):
     client = await _resolve_client(slug, db)
 
-    q = select(Category).where(Category.client_id == client.id)
+    q = select(Category).options(lazyload("*")).where(Category.client_id == client.id)
     if content_type:
         q = q.where(Category.content_types.contains([content_type]))
     q = q.order_by(Category.sort_order, Category.name).offset((page - 1) * page_size).limit(page_size)
@@ -865,7 +865,7 @@ def _series_visibility_filters(country: str | None) -> list:
 
 async def _public_series_by_id(series_id: uuid.UUID, request: Request, slug: str, db: AsyncSession) -> Series:
     client = await _resolve_client(slug, db)
-    series = await db.scalar(select(Series).where(
+    series = await db.scalar(select(Series).options(selectinload(Series.categories).lazyload("*")).where(
         Series.id == series_id, Series.client_id == client.id,
         Series.status == ContentStatus.PUBLISHED,
         *_series_visibility_filters(_series_country(request)),
@@ -889,7 +889,7 @@ async def list_public_series(
     db: AsyncSession = Depends(get_db),
 ):
     client = await _resolve_client(slug, db)
-    query = select(Series).where(
+    query = select(Series).options(selectinload(Series.categories).lazyload("*")).where(
         Series.client_id == client.id, Series.status == ContentStatus.PUBLISHED,
         *_series_visibility_filters(_series_country(request)),
     )
@@ -983,7 +983,7 @@ async def get_public_category_detail(
 
     # Fetch the category
     result = await db.execute(
-        select(Category).where(
+        select(Category).options(lazyload("*")).where(
             Category.client_id == client.id,
             Category.slug == category_slug,
         )
@@ -1024,6 +1024,7 @@ async def get_public_category_detail(
     # Videos
     videos_result = await db.execute(
         select(Video)
+        .options(selectinload(Video.categories).lazyload("*"))
         .join(Video.categories)
         .where(
             Video.client_id == client.id,
@@ -1041,6 +1042,7 @@ async def get_public_category_detail(
     # Series
     series_result = await db.execute(
         select(Series)
+        .options(selectinload(Series.categories).lazyload("*"))
         .join(Series.categories)
         .where(
             Series.client_id == client.id,
@@ -1057,6 +1059,7 @@ async def get_public_category_detail(
     # Live Streams
     livestreams_result = await db.execute(
         select(LiveStream)
+        .options(selectinload(LiveStream.categories).lazyload("*"))
         .join(LiveStream.categories)
         .where(
             LiveStream.client_id == client.id,
@@ -1072,6 +1075,7 @@ async def get_public_category_detail(
     # Audio
     audio_result = await db.execute(
         select(Audio)
+        .options(selectinload(Audio.categories).lazyload("*"))
         .join(Audio.categories)
         .where(
             Audio.client_id == client.id,
@@ -1124,6 +1128,7 @@ async def list_public_videos(
 
     q = (
         select(Video)
+        .options(selectinload(Video.categories).lazyload("*"))
         .where(
             Video.client_id == client.id,
             Video.deleted_at.is_(None),
@@ -1210,7 +1215,7 @@ async def get_public_video(
 ):
     client = await _resolve_client(slug, db)
     result = await db.execute(
-        select(Video).where(
+        select(Video).options(selectinload(Video.categories).lazyload("*")).where(
             Video.id == video_id,
             Video.client_id == client.id,
             Video.deleted_at.is_(None),
@@ -1799,6 +1804,7 @@ async def list_public_live_streams(
 
     q = (
         select(LiveStream)
+        .options(selectinload(LiveStream.categories).lazyload("*"))
         .where(
             LiveStream.client_id == client.id,
             LiveStream.is_active.is_(True),
@@ -1869,7 +1875,7 @@ async def get_public_live_stream(
 ):
     client = await _resolve_client(slug, db)
     result = await db.execute(
-        select(LiveStream).where(
+        select(LiveStream).options(selectinload(LiveStream.categories).lazyload("*")).where(
             LiveStream.id == stream_id,
             LiveStream.client_id == client.id,
             LiveStream.is_active.is_(True),
@@ -2211,6 +2217,7 @@ async def _fetch_category_items(
     if ctype == "video":
         res = await db.execute(
             select(Video)
+            .options(selectinload(Video.categories).lazyload("*"))
             .join(Video.categories)
             .where(
                 Video.client_id == client_id,
@@ -2266,6 +2273,7 @@ async def _fetch_category_items(
     if ctype == "series":
         res = await db.execute(
             select(Series)
+            .options(selectinload(Series.categories).lazyload("*"))
             .join(Series.categories)
             .where(
                 Series.client_id == client_id,
@@ -2281,6 +2289,7 @@ async def _fetch_category_items(
     if ctype == "livestream":
         res = await db.execute(
             select(LiveStream)
+            .options(selectinload(LiveStream.categories).lazyload("*"))
             .join(LiveStream.categories)
             .where(
                 LiveStream.client_id == client_id,
@@ -2295,6 +2304,7 @@ async def _fetch_category_items(
     if ctype == "audio":
         res = await db.execute(
             select(Audio)
+            .options(selectinload(Audio.categories).lazyload("*"))
             .join(Audio.categories)
             .where(
                 Audio.client_id == client_id,
@@ -2355,6 +2365,7 @@ async def get_home_contents(
     for ctype in types_to_query:
         cats_result = await db.execute(
             select(Category)
+            .options(lazyload("*"))
             .where(
                 Category.client_id == client.id,
                 Category.content_types.contains([ctype]),
