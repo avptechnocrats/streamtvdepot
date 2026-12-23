@@ -166,6 +166,8 @@ export interface ListVideosParams {
     is_featured?: boolean;
 }
 
+export const HOME_BANNER_QUERY_KEY = ["banner-videos"] as const;
+
 // ─── Service functions ────────────────────────────────────────────────────────
 
 // Storefront reads — all routed through the Next.js public proxy.

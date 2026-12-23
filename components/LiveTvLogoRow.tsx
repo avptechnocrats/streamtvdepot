@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Radio } from "lucide-react";
 import { listLiveTvChannels, type LiveTvChannelOut } from "@/lib/services/live-tv";
 import { useRowScroll } from "@/hooks/use-row-scroll";
+import { Skeleton } from "@/components/ui/skeleton";
 
 function ChannelLogo({ channel }: { channel: LiveTvChannelOut }) {
     const [failed, setFailed] = useState(false);
@@ -21,10 +22,10 @@ function ChannelLogo({ channel }: { channel: LiveTvChannelOut }) {
 }
 
 export default function LiveTvLogoRow() {
-    const { data = [], isError } = useQuery({ queryKey: ["home-live-tv-logos"], queryFn: () => listLiveTvChannels({ page_size: 100 }), staleTime: 60_000, retry: 1 });
+    const { data = [], isLoading, isError } = useQuery({ queryKey: ["home-live-tv-logos"], queryFn: () => listLiveTvChannels({ page_size: 100 }), staleTime: 60_000, retry: 1 });
     const channels = data.filter(channel => channel.is_active);
     const { scrollRef: rail, canScrollLeft, canScrollRight } = useRowScroll(channels.length);
-    if (isError || !channels.length) return null;
+    if (isError || (!isLoading && !channels.length)) return null;
 
     return <section aria-label="Live TV channels" className="storefront-row pt-14 pb-2">
         <div className="mb-3 flex items-center justify-between gap-3">
@@ -36,7 +37,9 @@ export default function LiveTvLogoRow() {
         <div className="relative group [--row-artwork-height:6.358rem] sm:[--row-artwork-height:6.936rem] lg:[--row-artwork-height:7.514rem] [--row-artwork-offset:8px]">
             <button type="button" aria-label="Previous channels" title="Previous channels" disabled={!canScrollLeft} onClick={() => rail.current?.scrollBy({ left: -320, behavior: "smooth" })} className="storefront-row-arrow -left-3"><ChevronLeft size={18} /></button>
             <div ref={rail} className="flex gap-5 sm:gap-6 overflow-x-auto scrollbar-hide pt-2 pb-2 -mt-2">
-                {channels.map(channel => <ChannelLogo key={`${channel.id}:${JSON.stringify(channel.thumbnails)}`} channel={channel} />)}
+                {isLoading
+                    ? Array.from({ length: 6 }, (_, index) => <Skeleton key={index} className="aspect-square w-[6.358rem] shrink-0 rounded-[6px] sm:w-[6.936rem] lg:w-[7.514rem]" />)
+                    : channels.map(channel => <ChannelLogo key={`${channel.id}:${JSON.stringify(channel.thumbnails)}`} channel={channel} />)}
             </div>
             <button type="button" aria-label="Next channels" title="Next channels" disabled={!canScrollRight} onClick={() => rail.current?.scrollBy({ left: 320, behavior: "smooth" })} className="storefront-row-arrow -right-3"><ChevronRight size={18} /></button>
         </div>

@@ -5,9 +5,10 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { listVideos, matchesAccessType } from "@/lib/services/videos";
 import { PosterCard } from "@/themes/ember/ContentRow";
 import { useRowScroll } from "@/hooks/use-row-scroll";
+import ContentRowSkeleton from "@/components/ContentRowSkeleton";
 
 export default function TopTenRow({ contentClassification, title = "Top 10 Movies of the Month", accessType }: { contentClassification?: string; title?: string; accessType?: string }) {
-    const { data = [], isError } = useQuery({
+    const { data = [], isLoading, isError } = useQuery({
         queryKey: ["home-top-ten", contentClassification, accessType],
         queryFn: () => listVideos({ sort_by: "rating", page_size: accessType ? 50 : 10, content_classification: contentClassification }),
         staleTime: 60_000,
@@ -24,6 +25,7 @@ export default function TopTenRow({ contentClassification, title = "Top 10 Movie
         ).values()
     ).slice(0, 10);
     const { scrollRef: rail, canScrollLeft, canScrollRight } = useRowScroll(videos.length);
+    if (isLoading) return <div className="pt-8 pb-2"><ContentRowSkeleton count={10} variant="ranked" /></div>;
     if (isError || !videos.length) return null;
     return <section aria-label="Top 10 content" className="storefront-row pt-8 pb-2">
         <h2 className="mb-3 text-lg font-semibold md:text-xl">{title}</h2>

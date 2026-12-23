@@ -69,7 +69,7 @@ export default function ThemeRenderer() {
     const [rows, setRows] = useState<HomeCategoryRow[]>([]);
     const [page, setPage] = useState(1);
     const [hasMore, setHasMore] = useState(true);
-    const [loading, setLoading] = useState(false);
+    const [loading, setLoading] = useState(true);
     useEffect(() => {
         let cancelled = false;
         async function loadPage() {

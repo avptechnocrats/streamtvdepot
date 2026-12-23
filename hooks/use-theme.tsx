@@ -62,18 +62,19 @@ interface ThemeProviderProps {
      * theme's native accent so the inline-style overrides stay consistent.
      */
     onThemeChange?: (theme: ThemeDefinition) => void;
+    initialThemeId?: string;
 }
 
-export function ThemeProvider({ children, onThemeChange }: ThemeProviderProps) {
-    const [activeThemeId, setActiveThemeId] = useState(DEFAULT_THEME_ID);
-    const [siteThemeId, setSiteThemeId] = useState(DEFAULT_THEME_ID);
+export function ThemeProvider({ children, onThemeChange, initialThemeId = DEFAULT_THEME_ID }: ThemeProviderProps) {
+    const [activeThemeId, setActiveThemeId] = useState(initialThemeId);
+    const [siteThemeId, setSiteThemeId] = useState(initialThemeId);
 
     /**
-     * Init: apply the default theme to the DOM immediately.
-     * The real value is hydrated by useThemeSettings() once the API responds.
+     * Init: apply the initial theme to the DOM immediately.
+     * Without server data, useThemeSettings() replaces it once the API responds.
      */
     useEffect(() => {
-        applyThemeToDom(getThemeById(DEFAULT_THEME_ID));
+        applyThemeToDom(getThemeById(initialThemeId));
     }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
     /** User action — personal override (Customizer Panel) */
