@@ -81,7 +81,7 @@ function StaticBanner({ slides }: { slides: SlideData[] }) {
   const slide = slides[0];
   return (
     <section className="relative w-full h-[85vh] min-h-[500px]">
-      <img src={slide.image} alt="Featured movie" className="absolute inset-0 w-full h-full object-cover" width={1920} height={800} />
+      <img src={slide.image} alt="Featured movie" className="absolute inset-0 w-full h-full object-cover" width={1920} height={800} loading="eager" fetchPriority="high" decoding="async" />
       <div className="banner-overlay absolute inset-0" />
       <div className="banner-bottom-fade absolute inset-0 pointer-events-none" />
       <BannerContent slide={slide} />
@@ -127,6 +127,9 @@ function SliderBanner({ slides, withTrailers = false }: { slides: SlideData[]; w
           className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-500 ${i === current ? "opacity-100" : "opacity-0"}`}
           width={1920}
           height={800}
+          loading={i === current ? "eager" : "lazy"}
+          fetchPriority={i === current ? "high" : "low"}
+          decoding="async"
         />
       ))}
       <BannerTrailer key={slide.id} src={slide.trailerUrl} hlsSrc={slide.trailerHlsUrl} hovered={trailerActive} />
