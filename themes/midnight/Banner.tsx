@@ -103,6 +103,9 @@ export default function Banner() {
                             alt={sl.title}
                             className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-700 ${i === current ? "opacity-100" : "opacity-0"}`}
                             width={1920} height={800}
+                            loading={i === current ? "eager" : "lazy"}
+                            fetchPriority={i === current ? "high" : "low"}
+                            decoding="async"
                         />
                     ))}
 

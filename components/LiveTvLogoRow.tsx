@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Radio } from "lucide-react";
@@ -24,7 +24,31 @@ function ChannelLogo({ channel }: { channel: LiveTvChannelOut }) {
 export default function LiveTvLogoRow() {
     const { data = [], isLoading, isError } = useQuery({ queryKey: ["home-live-tv-logos"], queryFn: () => listLiveTvChannels({ page_size: 100 }), staleTime: 60_000, retry: 1 });
     const channels = data.filter(channel => channel.is_active);
-    const { scrollRef: rail, canScrollLeft, canScrollRight } = useRowScroll(channels.length);
+    const [skeletonCount, setSkeletonCount] = useState(6);
+    const { scrollRef: rail, canScrollLeft, canScrollRight } = useRowScroll(channels.length || skeletonCount);
+
+    useLayoutEffect(() => {
+        const row = rail.current;
+        if (!row || !isLoading) return;
+
+        const updateSkeletonCount = () => {
+            const card = row.querySelector<HTMLElement>("[data-live-tv-skeleton]");
+            if (!card) return;
+            const gap = Number.parseFloat(getComputedStyle(row).columnGap) || 0;
+            const count = Math.max(1, Math.floor((row.clientWidth + gap) / (card.offsetWidth + gap)));
+            setSkeletonCount(previous => previous === count ? previous : count);
+        };
+
+        updateSkeletonCount();
+        const frame = requestAnimationFrame(updateSkeletonCount);
+        const observer = new ResizeObserver(updateSkeletonCount);
+        observer.observe(row);
+        return () => {
+            cancelAnimationFrame(frame);
+            observer.disconnect();
+        };
+    }, [isLoading, rail]);
+
     if (isError || (!isLoading && !channels.length)) return null;
 
     return <section aria-label="Live TV channels" className="storefront-row pt-14 pb-2">
@@ -36,9 +60,9 @@ export default function LiveTvLogoRow() {
         </div>
         <div className="relative group [--row-artwork-height:6.358rem] sm:[--row-artwork-height:6.936rem] lg:[--row-artwork-height:7.514rem] [--row-artwork-offset:8px]">
             <button type="button" aria-label="Previous channels" title="Previous channels" disabled={!canScrollLeft} onClick={() => rail.current?.scrollBy({ left: -320, behavior: "smooth" })} className="storefront-row-arrow -left-3"><ChevronLeft size={18} /></button>
-            <div ref={rail} className="flex gap-5 sm:gap-6 overflow-x-auto scrollbar-hide pt-2 pb-2 -mt-2">
+            <div ref={rail} aria-busy={isLoading} className="flex gap-5 sm:gap-6 overflow-x-auto scrollbar-hide pt-2 pb-2 -mt-2">
                 {isLoading
-                    ? Array.from({ length: 6 }, (_, index) => <Skeleton key={index} className="aspect-square w-[6.358rem] shrink-0 rounded-[6px] sm:w-[6.936rem] lg:w-[7.514rem]" />)
+                    ? Array.from({ length: skeletonCount }, (_, index) => <Skeleton key={index} data-live-tv-skeleton aria-hidden="true" className="aspect-square w-[6.358rem] shrink-0 rounded-[6px] sm:w-[6.936rem] lg:w-[7.514rem]" />)
                     : channels.map(channel => <ChannelLogo key={`${channel.id}:${JSON.stringify(channel.thumbnails)}`} channel={channel} />)}
             </div>
             <button type="button" aria-label="Next channels" title="Next channels" disabled={!canScrollRight} onClick={() => rail.current?.scrollBy({ left: 320, behavior: "smooth" })} className="storefront-row-arrow -right-3"><ChevronRight size={18} /></button>

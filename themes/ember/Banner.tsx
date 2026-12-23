@@ -147,7 +147,9 @@ export default function Banner() {
                         src={i === activeIndex || loadedSlides.has(s.id) || (activeReady && i === nextIndex) ? s.image : undefined}
                         alt={s.id === visibleSlideId ? s.title : ""}
                         aria-hidden={s.id !== visibleSlideId}
+                        loading={i === activeIndex ? "eager" : "lazy"}
                         fetchPriority={i === activeIndex ? "high" : "low"}
+                        decoding="async"
                         onLoad={() => markLoaded(s.id)}
                         onError={() => markLoaded(s.id)}
                         className={`absolute inset-0 w-full h-full object-cover object-[70%_30%] transition-opacity duration-500 ${s.id === visibleSlideId ? "opacity-100" : "opacity-0"}`}
