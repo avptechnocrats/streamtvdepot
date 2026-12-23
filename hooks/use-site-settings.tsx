@@ -39,9 +39,9 @@ function shouldSkipPublicSettingsFetch(): boolean {
     return isLocalTenantless;
 }
 
-export function SiteSettingsProvider({ children }: { children: React.ReactNode }) {
-    const [settings, setSettings] = useState<PublicSiteSettings>(defaultSettings);
-    const [isLoading, setIsLoading] = useState(true);
+export function SiteSettingsProvider({ children, initialSettings }: { children: React.ReactNode; initialSettings?: PublicSiteSettings | null }) {
+    const [settings, setSettings] = useState<PublicSiteSettings>(initialSettings ?? defaultSettings);
+    const [isLoading, setIsLoading] = useState(!initialSettings);
     const fetched = useRef(false);
 
     useEffect(() => {
@@ -53,7 +53,10 @@ export function SiteSettingsProvider({ children }: { children: React.ReactNode }
         if (fetched.current) return;
         fetched.current = true;
         fetchPublicSiteSettings()
-            .then(setSettings)
+            // A re-signed URL for the same logo would make it download again.
+            .then((next) => setSettings((previous) => previous.logo_url && previous.logo_s3_key === next.logo_s3_key
+                ? { ...next, logo_url: previous.logo_url }
+                : next))
             .catch(() => {/* keep defaults */ })
             .finally(() => setIsLoading(false));
     }, []);

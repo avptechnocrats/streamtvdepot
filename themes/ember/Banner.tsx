@@ -10,7 +10,7 @@
 import { Check, ChevronLeft, ChevronRight, Film, Info, Play, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState, type PointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -82,10 +82,22 @@ export default function Banner() {
         onError: () => toast({ title: "Couldn't update your list", variant: "destructive" }),
     });
     const [current, setCurrent] = useState(0);
+    const [loadedSlides, setLoadedSlides] = useState<ReadonlySet<string>>(() => new Set());
+    const [shownSlideId, setShownSlideId] = useState<string>();
+    const activeImageRef = useRef<HTMLImageElement>(null);
     const { active, bannerRef } = useBannerAutoplay();
     const trailerActive = active && prefs.bannerStyle === "video";
 
     const count = slides.length;
+    const activeIndex = Math.min(current, count - 1);
+    const activeSlideId = slides[activeIndex]?.id;
+    const activeReady = loadedSlides.has(activeSlideId);
+    const nextIndex = (activeIndex + 1) % Math.max(count, 1);
+    const nextReady = loadedSlides.has(slides[nextIndex]?.id);
+    const visibleSlideId = activeReady || !shownSlideId ? activeSlideId : shownSlideId;
+    const markLoaded = useCallback((id: string) => {
+        setLoadedSlides((previous) => previous.has(id) ? previous : new Set(previous).add(id));
+    }, []);
     const next = useCallback(() => setCurrent((i) => (i + 1) % Math.max(count, 1)), [count]);
     const prev = () => setCurrent((i) => (i - 1 + count) % count);
     const handleArrowPointerDown = (event: PointerEvent<HTMLButtonElement>) => {
@@ -96,10 +108,19 @@ export default function Banner() {
     };
 
     useEffect(() => {
-        if (count < 2 || trailerActive) return;
+        if (count < 2 || trailerActive || !nextReady) return;
         const t = setTimeout(next, 6000);
         return () => clearTimeout(t);
-    }, [current, count, next, trailerActive]);
+    }, [current, count, next, trailerActive, nextReady]);
+
+    // A server-rendered image can finish loading before React attaches onLoad.
+    useEffect(() => {
+        if (activeSlideId && activeImageRef.current?.complete) markLoaded(activeSlideId);
+    }, [activeSlideId, markLoaded]);
+
+    useEffect(() => {
+        if (activeReady) setShownSlideId(activeSlideId);
+    }, [activeReady, activeSlideId]);
 
     if (isLoading) {
         return (
@@ -122,9 +143,14 @@ export default function Banner() {
                 {slides.map((s, i) => (
                     <img
                         key={s.id}
-                        src={s.image}
-                        alt={s.title}
-                        className={`absolute inset-0 w-full h-full object-cover object-[70%_30%] transition-opacity duration-500 ${i === current ? "opacity-100" : "opacity-0"}`}
+                        ref={i === activeIndex ? activeImageRef : undefined}
+                        src={i === activeIndex || loadedSlides.has(s.id) || (activeReady && i === nextIndex) ? s.image : undefined}
+                        alt={s.id === visibleSlideId ? s.title : ""}
+                        aria-hidden={s.id !== visibleSlideId}
+                        fetchPriority={i === activeIndex ? "high" : "low"}
+                        onLoad={() => markLoaded(s.id)}
+                        onError={() => markLoaded(s.id)}
+                        className={`absolute inset-0 w-full h-full object-cover object-[70%_30%] transition-opacity duration-500 ${s.id === visibleSlideId ? "opacity-100" : "opacity-0"}`}
                     />
                 ))}
                 <BannerTrailer

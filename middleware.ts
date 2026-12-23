@@ -90,6 +90,7 @@ export async function middleware(request: NextRequest) {
     // can read it via next/headers without relying solely on the env var.
     const requestHeaders = new Headers(request.headers);
     if (slug) requestHeaders.set("x-client-slug", slug);
+    else requestHeaders.delete("x-client-slug");
 
     // ── Public API proxy ──────────────────────────────────────────────────────
     if (pathname.startsWith("/api/public/")) {

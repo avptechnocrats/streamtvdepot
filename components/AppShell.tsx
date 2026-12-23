@@ -15,7 +15,7 @@ import { fetchPublicActiveMenus, type PublicActiveMenus } from "@/lib/services/m
 import { homeVideoRowsQueryOptions } from "@/lib/services/home-contents";
 import { listSliderVideos } from "@/lib/services/videos";
 
-export default function AppShell({ children }: { children: React.ReactNode }) {
+export default function AppShell({ children, initialMenus }: { children: React.ReactNode; initialMenus: PublicActiveMenus | null }) {
     useThemeSettings();
     const { activeTheme } = useTheme();
     const { prefsReady } = useUserPrefs();
@@ -27,10 +27,15 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         queryFn: () => fetchPublicActiveMenus().catch(() =>
             queryClient.getQueryData<PublicActiveMenus>(["active-menus"]) ?? { header: null, footer: null }
         ),
+        initialData: initialMenus ?? undefined,
+        initialDataUpdatedAt: 0,
         staleTime: 60_000,
     });
     const { Navbar, Footer } = activeTheme.components;
     const [isTenantInactive, setIsTenantInactive] = useState(false);
+    const [mounted, setMounted] = useState(false);
+
+    useEffect(() => setMounted(true), []);
 
     useEffect(() => {
         if (pathname !== "/") return;
@@ -56,7 +61,8 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
         return <TenantMaintenanceScreen />;
     }
 
-    const loading = !prefsReady || settingsLoading || menusLoading;
+    // Only the home page is server-rendered; other routes render their content after mount.
+    const loading = !prefsReady || settingsLoading || menusLoading || (!mounted && pathname !== "/");
     return (
         <div className="min-h-screen bg-background">
             <Navbar />

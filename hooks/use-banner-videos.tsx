@@ -3,8 +3,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { usePathname } from "next/navigation";
 import { listSliderVideos, listVideos, matchesAccessType, type VideoOut } from "@/lib/services";
+import { HOME_BANNER_QUERY_KEY } from "@/lib/services/videos";
 
-export const HOME_BANNER_QUERY_KEY = ["banner-videos"] as const;
+export { HOME_BANNER_QUERY_KEY };
 
 /**
  * Fetches videos that are active and marked as slider (is_slider=true).

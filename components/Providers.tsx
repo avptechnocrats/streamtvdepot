@@ -10,6 +10,10 @@ import { UserPrefsProvider, useUserPrefs } from "@/hooks/use-user-prefs";
 import { ThemeProvider } from "@/hooks/use-theme";
 import { AuthProvider } from "@/hooks/use-auth";
 import { SiteSettingsProvider } from "@/hooks/use-site-settings";
+import { resolveInitialPrefs } from "@/lib/theme-prefs";
+import type { PublicSiteSettings } from "@/lib/services/site-settings";
+import type { ThemeSettingsPayload } from "@/lib/services/theme-settings";
+import { THEMES } from "@/themes/registry";
 import type { ThemeDefinition } from "@/themes/types";
 
 /**
@@ -18,7 +22,7 @@ import type { ThemeDefinition } from "@/themes/types";
  * automatically pushed into UserPrefs so inline-style overrides stay consistent.
  * This component must live *inside* UserPrefsProvider.
  */
-function ThemeProviderWithSync({ children }: { children: React.ReactNode }) {
+function ThemeProviderWithSync({ children, initialThemeId }: { children: React.ReactNode; initialThemeId?: string }) {
     const { setPrefs } = useUserPrefs();
 
     const handleThemeChange = (theme: ThemeDefinition) => {
@@ -29,21 +33,29 @@ function ThemeProviderWithSync({ children }: { children: React.ReactNode }) {
     };
 
     return (
-        <ThemeProvider onThemeChange={handleThemeChange}>
+        <ThemeProvider onThemeChange={handleThemeChange} initialThemeId={initialThemeId}>
             {children}
         </ThemeProvider>
     );
 }
 
-export default function Providers({ children }: { children: React.ReactNode }) {
+interface ProvidersProps {
+    children: React.ReactNode;
+    initialTheme: ThemeSettingsPayload | null;
+    initialSiteSettings: PublicSiteSettings | null;
+}
+
+export default function Providers({ children, initialTheme, initialSiteSettings }: ProvidersProps) {
     const [queryClient] = useState(() => new QueryClient());
+    const theme = THEMES.find((item) => item.id === initialTheme?.theme_id);
+    const initialPrefs = initialTheme ? resolveInitialPrefs(initialTheme, theme) : undefined;
 
     return (
         <SessionProvider>
             <AuthProvider>
-                <SiteSettingsProvider>
-                    <UserPrefsProvider>
-                        <ThemeProviderWithSync>
+                <SiteSettingsProvider initialSettings={initialSiteSettings}>
+                    <UserPrefsProvider initialPrefs={initialPrefs}>
+                        <ThemeProviderWithSync initialThemeId={theme?.id}>
                             <QueryClientProvider client={queryClient}>
                                 <TooltipProvider>
                                     <Toaster />

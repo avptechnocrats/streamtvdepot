@@ -27,6 +27,6 @@ export default function FeaturedRow({ contentClassification, accessType }: { con
     if (isError || (!isLoading && !movies.length)) return null;
 
     return <div className="pt-8 pb-2">
-        {isLoading ? <ContentRowSkeleton count={10} /> : <ContentRow title="Featured" movies={movies} variant="featured" />}
+        {isLoading ? <ContentRowSkeleton count={10} variant="featured" /> : <ContentRow title="Featured" movies={movies} variant="featured" />}
     </div>;
 }

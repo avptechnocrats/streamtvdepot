@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 import { useTheme } from "@/hooks/use-theme";
 import { useUserPrefs } from "@/hooks/use-user-prefs";
 import { fetchThemeSettings } from "@/lib/services";
+import { toThemePrefs } from "@/lib/theme-prefs";
 
 /**
  * Fetches the admin-saved theme settings from /api/v1/admin/theme-settings
@@ -18,6 +19,7 @@ export function useThemeSettings() {
     const { setPrefs, markPrefsReady } = useUserPrefs();
     const applied = useRef(false);
 
+    // Runs after a server render too, because the server's copy may be cached.
     useEffect(() => {
         if (applied.current) return;
         applied.current = true;
@@ -25,14 +27,7 @@ export function useThemeSettings() {
         fetchThemeSettings()
             .then((s) => {
                 setSiteTheme(s.theme_id);
-                setPrefs({
-                    radius: s.radius,
-                    radiusSize: typeof s.radius_size === "number" && Number.isFinite(s.radius_size)
-                        ? Math.min(64, Math.max(0, s.radius_size))
-                        : 16,
-                    bannerStyle: s.banner_style,
-                    cardStyle: s.card_style,
-                });
+                setPrefs(toThemePrefs(s));
             })
             .catch(() => {
                 // Silently fall back to localStorage values already loaded
