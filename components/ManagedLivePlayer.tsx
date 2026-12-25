@@ -80,6 +80,7 @@ export default function ManagedLivePlayer({ channelId, poster, className, onErro
     return (
         <VideoPlayer
             src={auth.stream_url}
+            analyticsContent={{ id: channelId, type: "live_stream" }}
             poster={poster}
             autoPlay
             allowSeeking={false}

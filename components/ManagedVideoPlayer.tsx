@@ -239,6 +239,7 @@ export default function ManagedVideoPlayer(props: ManagedVideoPlayerProps) {
             ) : (
                 <VideoPlayer
                     src={authorizedSource}
+                    analyticsContent={{ id: props.channelId ?? props.videoId, type: props.channelId ? "live_stream" : "video" }}
                     videoId={props.channelId ? undefined : props.videoId}
                     poster={props.poster}
                     autoPlay={props.autoPlay}

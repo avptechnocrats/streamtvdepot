@@ -374,7 +374,7 @@ function ChannelPlayer({ channel }: { channel: LiveTvChannelOut }) {
     if (!error && (channel.managed_playback || channel.stream_url)) return <>
         {channel.managed_playback
             ? <ManagedLivePlayer channelId={channel.id} poster={poster} className="h-full w-full" {...playerEvents} />
-            : <VideoPlayer src={channel.stream_url!} poster={poster} autoPlay muted allowSeeking={false} className="h-full w-full" {...playerEvents} />}
+            : <VideoPlayer src={channel.stream_url!} analyticsContent={{ id: channel.id, type: "live_stream" }} poster={poster} autoPlay muted allowSeeking={false} className="h-full w-full" {...playerEvents} />}
         {!hasStarted && <img src={poster || "/images/hero-banner.jpg"} alt="" aria-hidden="true" className="pointer-events-none absolute inset-0 h-full w-full object-cover" />}
         {isBuffering && <div role="status" aria-label="Loading channel" className="pointer-events-none absolute inset-0 flex items-center justify-center">
             <div className="h-10 w-10 animate-spin rounded-full border-[3px] border-white/30 border-t-white" />
