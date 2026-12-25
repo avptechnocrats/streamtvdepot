@@ -29,6 +29,18 @@ X-Request-ID: uuid           # Optional for tracking
 
 ## API Endpoints
 
+### Content Analytics
+
+Tenant admins with `reports.view` can access `/admin/reports/content-analytics`. The report API is `GET /admin/dashboard/reports/content-analytics`; it accepts `days` (1-365), `content_type`, `search`, `page`, and `page_size` (maximum 500). Results are scoped to the authenticated admin's tenant.
+
+Players send cumulative, ordered session snapshots to `POST /public/playback-analytics?slug=<tenant-slug>`. Mobile obtains a session UUID from `GET /public/playback-analytics/session`. A valid end-user bearer token identifies signed-in viewers; anonymous playback is included in starts and watch time but not unique viewer counts. The web and mobile applications send updates while playing and on playback transitions. Trailers are excluded.
+
+Starts are sessions that reported playing. Watch time is player-reported playing time, attributed to the UTC date of the first accepted snapshot. Completion means the player reported the end of a video or episode; seeking can reach the end. Live peak is an estimate of concurrent sessions based on observed playing intervals and heartbeats, not a count of unique people. Location is included only when the existing trusted geo header is verified. Tracking is best-effort, so interrupted or blocked requests can cause undercounting. Downloads are unavailable until offline download completion is implemented. Historical viewing data cannot be recovered from browser-local watch history.
+
+Analytics endpoints accept anonymous client telemetry, which can be fabricated. Apply rate limits at the trusted public ingress and monitor abuse. Session UUIDs act as unguessable capabilities for updates after a viewer token expires and should not be exposed or logged. The session tables store end-user IDs for signed-in viewers and verified country codes when available; set an appropriate data-retention policy before production use. Automatic retention cleanup is not currently implemented.
+
+For manual deployment, copy the new migration to the backend first and run `docker compose exec -T stv_backend python -m alembic upgrade head` from the live deployment directory. Then deploy the remaining backend changes, tenant-admin frontend, and storefront changes. Release updated mobile builds to collect mobile playback. Do not expect historical metrics or mobile data from older app versions.
+
 ### Health Check
 
 #### Check API Health

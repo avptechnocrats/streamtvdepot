@@ -53,6 +53,13 @@ const REPORTS_ITEM = {
     href: "/admin/reports",
     label: "Reports",
     icon: ChartNoAxesCombined,
+    exact: true,
+};
+
+const CONTENT_ANALYTICS_ITEM = {
+    href: "/admin/reports/content-analytics",
+    label: "Content Analytics",
+    icon: ChartNoAxesCombined,
     exact: false,
 };
 
@@ -286,6 +293,7 @@ export default function ClientAdminSidebar({ open, onClose }: { open: boolean; o
                     {/* Dashboard - Independent Item */}
                     {canAccess(DASHBOARD_ITEM.href) && <NavLink {...DASHBOARD_ITEM} />}
                     {canAccess(REPORTS_ITEM.href) && <NavLink {...REPORTS_ITEM} />}
+                    {canAccess(CONTENT_ANALYTICS_ITEM.href) && <NavLink {...CONTENT_ANALYTICS_ITEM} />}
 
                     {/* Grouped Navigation */}
                     {NAV_GROUPS.map((group) => {

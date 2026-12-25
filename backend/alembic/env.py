@@ -28,6 +28,7 @@ import app.models.client.banner
 import app.models.client.subscription  # noqa
 import app.models.client.payment  # noqa
 import app.models.client.advertisement  # noqa
+import app.models.client.playback_analytics  # noqa
 import app.models.client.ticket  # noqa
 import app.models.client.page  # noqa
 import app.models.auth.password_reset  # noqa
