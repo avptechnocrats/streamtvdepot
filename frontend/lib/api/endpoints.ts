@@ -79,6 +79,7 @@ export const ENDPOINTS = {
         dashboard: "/admin/dashboard",
         dashboardAnalytics: "/admin/dashboard/analytics",
         reports: "/admin/dashboard/reports",
+        contentAnalytics: "/admin/dashboard/reports/content-analytics",
         roles: "/admin/roles",
         role: (id: string) => `/admin/roles/${id}`,
         rolePermissions: "/admin/roles/permissions",
