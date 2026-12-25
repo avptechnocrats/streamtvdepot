@@ -351,6 +351,7 @@ export default function ChannelDetailPage() {
                             ) : (
                                 <VideoPlayer
                                     src={playbackSrc as string}
+                                    analyticsContent={{ id: channel.id, type: "live_stream" }}
                                     poster={poster}
                                     autoPlay
                                     allowSeeking={false}

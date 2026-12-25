@@ -61,7 +61,7 @@ export default function PpvEventWatchPage() {
     return <main className="min-h-screen bg-black pt-16">
         <section className="mx-auto max-w-screen-2xl px-4 py-5 sm:px-6 lg:px-10">
             <Link href="/ppv-events"><Button variant="ghost" size="sm" className="mb-3 text-white/80 hover:bg-white/10 hover:text-white"><ChevronLeft size={16} /> PPV Events</Button></Link>
-            {canPlay ? <VideoPlayer src={initialSource.current!.source} authorizationSrc={event.stream_url!} poster={poster} autoPlay allowSeeking={false} className="w-full" /> : (
+            {canPlay ? <VideoPlayer src={initialSource.current!.source} analyticsContent={{ id: event.id, type: "ppv_event" }} authorizationSrc={event.stream_url!} poster={poster} autoPlay allowSeeking={false} className="w-full" /> : (
                 <div className="relative flex w-full min-h-72 sm:aspect-video flex-col items-center justify-center overflow-hidden bg-zinc-950" style={{ backgroundImage: poster ? `linear-gradient(rgba(0,0,0,.72), rgba(0,0,0,.88)), url(${poster})` : undefined, backgroundSize: "cover", backgroundPosition: "center" }}>
                     <div className="relative z-10 flex max-w-md flex-col items-center gap-4 px-6 py-6 text-center">
                         {authorizing || accessLoading ? <Loader2 size={30} className="animate-spin text-white/75" /> : <Lock size={30} className="text-white/75" />}

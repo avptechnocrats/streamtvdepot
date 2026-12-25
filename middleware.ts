@@ -110,7 +110,7 @@ export async function middleware(request: NextRequest) {
             if (value) upstreamHeaders[header] = value;
         }
         const episodePlayback = request.method === "POST" && /^series\/[^/]+\/episodes\/[^/]+\/playback$/.test(upstreamPath);
-        const authorization = episodePlayback ? request.headers.get("Authorization") : null;
+        const authorization = episodePlayback || upstreamPath === "playback-analytics" ? request.headers.get("Authorization") : null;
         if (authorization) upstreamHeaders.Authorization = authorization;
 
         const upstream = await fetch(

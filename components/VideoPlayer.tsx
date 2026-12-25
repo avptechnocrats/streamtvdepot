@@ -37,6 +37,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from "re
 import { RotateCcw, RotateCw, Play, Pause, Volume2, VolumeX, Maximize, Minimize, X, ChevronLeft, PictureInPicture2, Settings, Check } from "lucide-react";
 import videojs from "video.js";
 import { authorizePlaybackRequest } from "@/lib/playback-authorization";
+import { PlaybackAnalytics, type AnalyticsContentType } from "@/lib/playback-analytics";
 import type Player from "video.js/dist/types/player";
 import "video.js/dist/video-js.css";
 
@@ -121,6 +122,7 @@ export interface VideoPlayerProps {
      * localStorage). An explicit `drmKeyToken` prop always takes precedence.
      */
     videoId?: string;
+    analyticsContent?: { id: string; type: AnalyticsContentType };
     /** Short-lived JWT for AES-128 DRM key delivery. Omit for clear streams. */
     drmKeyToken?: string;
     /** Poster / thumbnail image URL */
@@ -264,6 +266,7 @@ export default function VideoPlayer({
     src,
     authorizationSrc,
     videoId,
+    analyticsContent,
     drmKeyToken,
     poster,
     autoPlay = false,
@@ -298,6 +301,18 @@ export default function VideoPlayer({
     const authorizationRef = useRef(authorizationSrc ?? src);
     authorizationRef.current = authorizationSrc ?? src;
     const playerRef = useRef<ExtendedPlayer | null>(null);
+    const analyticsRef = useRef<PlaybackAnalytics | null>(null);
+    const analyticsId = analyticsContent?.id;
+    const analyticsType = analyticsContent?.type;
+    useEffect(() => {
+        if (!analyticsId || !analyticsType) return;
+        const analytics = new PlaybackAnalytics(analyticsId, analyticsType);
+        analyticsRef.current = analytics;
+        return () => {
+            analytics.close();
+            if (analyticsRef.current === analytics) analyticsRef.current = null;
+        };
+    }, [analyticsId, analyticsType]);
     const inactivityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const progressRef = useRef<HTMLDivElement>(null);
     const wrapperRef = useRef<HTMLDivElement>(null);
@@ -645,7 +660,7 @@ export default function VideoPlayer({
 
                 // Ad lifecycle — videojs-contrib-ads fires adstart/adend/adskip
                 // (NOT the ads-* names); binding these reliably toggles the ad UI.
-                player.on("adstart", () => { setAdActive(true); onAdStart?.(); });
+                player.on("adstart", () => { analyticsRef.current?.pause(); setAdActive(true); onAdStart?.(); });
                 player.on("adend", () => { setAdActive(false); onAdEnd?.(); });
                 player.on("adskip", () => { setAdActive(false); onAdSkip?.(); });
                 player.on("adtimeout", () => setAdActive(false));
@@ -761,6 +776,11 @@ export default function VideoPlayer({
             const isPlayingAd = () => (player as Player & {
                 ads?: { isInAdMode?: () => boolean };
             }).ads?.isInAdMode?.() ?? false;
+            player.on("playing", () => { if (!isPlayingAd()) analyticsRef.current?.play(); });
+            player.on("waiting", () => { if (!isPlayingAd()) analyticsRef.current?.wait(); });
+            player.on("pause", () => analyticsRef.current?.pause());
+            player.on("ended", () => { if (!isPlayingAd()) analyticsRef.current?.end(); });
+            player.on("timeupdate", () => { if (!isPlayingAd()) analyticsRef.current?.progress(player.currentTime() ?? 0, player.duration() ?? 0); });
             if (onPlay) player.on("play", onPlay);
             if (onPlaying) player.on("playing", onPlaying);
             if (onWaiting) player.on("waiting", onWaiting);
@@ -775,12 +795,14 @@ export default function VideoPlayer({
 
             player.on("error", () => {
                 const err = player.error();
+                analyticsRef.current?.error();
                 onError?.(err?.message ?? "An unknown playback error occurred.");
             });
         };
 
         init().catch((err: unknown) => {
             if (!cancelled) {
+                analyticsRef.current?.error();
                 onError?.(err instanceof Error ? err.message : "Player failed to initialise.");
             }
         });
