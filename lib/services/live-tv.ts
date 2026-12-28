@@ -86,16 +86,61 @@ export interface ChannelEpgResponse {
     programs: EpgProgram[];
 }
 
+export type EpgChannel = Pick<LiveTvChannelOut, "id" | "title" | "source" | "is_live" | "thumbnails">;
+
+export async function listEpgChannels(date: string, days = 2, signal?: AbortSignal): Promise<EpgChannel[]> {
+    const res = await publicApiClient.get<EpgChannel[]>("/live-streams/epg-channels", {
+        params: { date, days }, signal,
+    });
+    return res.data;
+}
+
+let activeEpgRequests = 0;
+const epgWaiters: Array<() => void> = [];
+
+async function acquireEpgSlot(signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
+    if (activeEpgRequests < 3) {
+        activeEpgRequests += 1;
+        return;
+    }
+    await new Promise<void>((resolve, reject) => {
+        const start = () => {
+            signal?.removeEventListener("abort", abort);
+            resolve();
+        };
+        const abort = () => {
+            const index = epgWaiters.indexOf(start);
+            if (index >= 0) epgWaiters.splice(index, 1);
+            reject(signal?.reason);
+        };
+        epgWaiters.push(start);
+        signal?.addEventListener("abort", abort, { once: true });
+    });
+}
+
+function releaseEpgSlot() {
+    const next = epgWaiters.shift();
+    if (next) next();
+    else activeEpgRequests -= 1;
+}
+
 export async function getChannelEpg(
     channelId: string,
     date?: string,   // YYYY-MM-DD, defaults to today
     days = 1,
+    signal?: AbortSignal,
 ): Promise<ChannelEpgResponse> {
     const params: Record<string, string | number> = { days };
     if (date) params.date = date;
-    const res = await publicApiClient.get<ChannelEpgResponse>(
-        `/live-streams/${channelId}/epg`,
-        { params },
-    );
-    return res.data;
+    await acquireEpgSlot(signal);
+    try {
+        const res = await publicApiClient.get<ChannelEpgResponse>(
+            `/live-streams/${channelId}/epg`,
+            { params, signal },
+        );
+        return res.data;
+    } finally {
+        releaseEpgSlot();
+    }
 }

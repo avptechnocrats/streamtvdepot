@@ -6,7 +6,7 @@ import { CalendarDays, Globe2, Heart, MapPin, Play, Plus, Info, ChevronLeft, Che
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 
-import { listLiveTvChannels, listPpvEvents, type LiveTvChannelOut, type PublicPpvEvent } from "@/lib/services";
+import { listEpgChannels, listLiveTvChannels, listPpvEvents, type LiveTvChannelOut, type PublicPpvEvent } from "@/lib/services";
 import { Button } from "@/components/ui/button";
 import { BannerSkeleton } from "@/components/BannerSkeleton";
 import EpgGuide from "./EpgGuide";
@@ -439,10 +439,9 @@ function TVShowsContent({
         ?? playableChannels[0]
         ?? regionChannels[0]
         ?? channels[0];
-    const guideChannels = channels.filter((channel) => channel.source === "rtmp" || channel.source === "srt" || channel.source === "external");
     const ppvEvent = ppvEvents.find((event) => event.is_live) ?? ppvEvents[0];
 
-    if (!selected) return <main className="pt-16"><ManagedBannerSlot page="/tv-shows" position="top" /><div className="flex min-h-[55vh] flex-col items-center justify-center gap-3 text-muted-foreground"><Tv size={44} className="opacity-40" /><p>No TV channels available yet.</p></div><ManagedBannerSlot page="/tv-shows" position="middle_1" /><ManagedBannerSlot page="/tv-shows" position="middle_2" /><ManagedBannerSlot page="/tv-shows" position="bottom" /></main>;
+    if (!selected) return <main className="pt-16"><ManagedBannerSlot page="/tv-shows" position="top" /><div className="flex min-h-[55vh] flex-col items-center justify-center gap-3 text-muted-foreground"><Tv size={44} className="opacity-40" /><p>No TV channels available yet.</p></div><ManagedBannerSlot page="/tv-shows" position="middle_1" /><div className="px-4 py-8 sm:px-6 lg:px-14"><EpgGuide embedded /></div><ManagedBannerSlot page="/tv-shows" position="middle_2" /><ManagedBannerSlot page="/tv-shows" position="bottom" /></main>;
 
     return (
         <main className="bg-[#080b12] px-4 pb-12 pt-16 text-white sm:px-6 lg:px-14">
@@ -481,7 +480,7 @@ function TVShowsContent({
                 </section>
 
                 <ManagedBannerSlot page="/tv-shows" position="middle_1" inset />
-                {guideChannels.length > 0 && <EpgGuide channels={guideChannels} embedded />}
+                <EpgGuide embedded />
                 <ManagedBannerSlot page="/tv-shows" position="middle_2" inset />
                 {ppvEvent && <PpvBanner event={ppvEvent} />}
             </div>
@@ -493,11 +492,17 @@ function TVShowsContent({
 // ─── Page entry point ─────────────────────────────────────────────────────────
 
 export default function TvShowsPage({ initialChannelId }: { initialChannelId?: string }) {
+    const [epgDate] = useState(() => new Date().toISOString().slice(0, 10));
+    useQuery({
+        queryKey: ["epg-channels", epgDate, 2],
+        queryFn: ({ signal }) => listEpgChannels(epgDate, 2, signal),
+        staleTime: 60_000,
+        retry: 1,
+    });
     const { data: channelsData, isLoading: channelsLoading } = useQuery({
         queryKey: ["live-tv-channels-watch-regions"],
         queryFn: () => listLiveTvChannels({ page_size: 100 }),
-        staleTime: 0,
-        refetchOnMount: "always",
+        staleTime: 60_000,
         retry: 1,
     });
     const { data: ppvData } = useQuery({
@@ -507,6 +512,6 @@ export default function TvShowsPage({ initialChannelId }: { initialChannelId?: s
         retry: 1,
     });
 
-    if (channelsLoading) return <BannerSkeleton />;
+    if (channelsLoading) return <main className="pt-16"><BannerSkeleton /><div className="px-4 py-8 sm:px-6 lg:px-14"><EpgGuide embedded /></div></main>;
     return <TVShowsContent channels={channelsData ?? []} ppvEvents={ppvData ?? []} initialChannelId={initialChannelId} />;
 }
