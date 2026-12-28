@@ -20,7 +20,7 @@ export function videoToMovie(video: VideoOut, landscape = false): Movie {
         id: video.id,
         title: video.title,
         image: landscape ? wide : portrait,
-        year: Number.isNaN(date.getTime()) ? "" : date.getFullYear().toString(),
+        year: Number.isNaN(date.getTime()) ? "" : date.getUTCFullYear().toString(),
         rating: video.rating != null ? `\u2605 ${video.rating.toFixed(1)}` : "",
         categories: video.categories ?? (video.category ? [video.category] : []),
         ageRating: video.age_rating,

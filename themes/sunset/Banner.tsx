@@ -15,7 +15,9 @@ import Link from "next/link";
 import { useAuth } from "@/hooks/use-auth";
 import { useUserPrefs } from "@/hooks/use-user-prefs";
 import { useBannerVideos, type BannerSlide } from "@/hooks/use-banner-videos";
+import BannerImage from "@/components/BannerImage";
 import { BannerSkeleton } from "@/components/BannerSkeleton";
+import MediaImage from "@/components/MediaImage";
 import { BannerTrailer, useBannerHover } from "@/components/BannerTrailer";
 import { addToWatchlist, removeFromWatchlist, getWatchlist, type WatchlistItem } from "@/lib/services/watchlist";
 import { toast } from "@/hooks/use-toast";
@@ -92,13 +94,11 @@ export default function Banner() {
             <div {...hoverProps} className="relative flex h-[58vh] min-h-[400px] overflow-hidden">
                 {/* Background image — right half */}
                 {featured.map((fi, i) => (
-                    <img
+                    <BannerImage
                         key={i} src={fi.image} alt={fi.title}
+                        active={i === current}
+                        upcoming={i === (current + 1) % featured.length}
                         className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-500 ${i === current ? "opacity-100" : "opacity-0"}`}
-                        width={1920} height={800}
-                        loading={i === current ? "eager" : "lazy"}
-                        fetchPriority={i === current ? "high" : "low"}
-                        decoding="async"
                     />
                 ))}
 
@@ -145,7 +145,7 @@ export default function Banner() {
                                 <button key={i} onClick={() => goTo(i)}
                                     className={`relative w-14 h-10 rounded overflow-hidden transition-all ${i === current ? "ring-2 ring-primary ring-offset-1 ring-offset-background" : "opacity-50 hover:opacity-80"}`}
                                 >
-                                    <img src={fi.image} alt={fi.title} className="w-full h-full object-cover" width={112} height={80} />
+                                    <MediaImage src={fi.image} alt={fi.title} className="w-full h-full object-cover" width={112} height={80} />
                                 </button>
                             ))}
                         </div>

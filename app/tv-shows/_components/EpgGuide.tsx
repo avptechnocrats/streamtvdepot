@@ -15,10 +15,10 @@
 
 import { useRef, useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Tv, Clock, RefreshCw } from "lucide-react";
-import { useQueries } from "@tanstack/react-query";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 
-import { getChannelEpg, type LiveTvChannelOut, type EpgProgram } from "@/lib/services";
+import { getChannelEpg, listEpgChannels, type EpgChannel, type EpgProgram } from "@/lib/services";
 import { Skeleton } from "@/components/ui/skeleton";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
@@ -148,20 +148,20 @@ function ProgramPill({ prog, windowStartMs, windowEndMs, nowMs }: ProgramPillPro
 // ─── Channel row ─────────────────────────────────────────────────────────────
 
 interface ChannelRowProps {
-    channel: LiveTvChannelOut;
+    channel: EpgChannel;
     programs: EpgProgram[];
     windowStartMs: number;
     windowEndMs: number;
     nowMs: number;
     loading: boolean;
     failed: boolean;
+    onRetry: () => void;
 }
 
-function ChannelRow({ channel, programs, windowStartMs, windowEndMs, nowMs, loading, failed }: ChannelRowProps) {
-    const thumb =
-        channel.thumbnails.wide ||
-        channel.thumbnails.portrait ||
-        channel.thumbnails.banner;
+function ChannelRow({ channel, programs, windowStartMs, windowEndMs, nowMs, loading, failed, onRetry }: ChannelRowProps) {
+    const [failedThumbs, setFailedThumbs] = useState<string[]>([]);
+    const thumb = [channel.thumbnails.square, channel.thumbnails.wide, channel.thumbnails.portrait, channel.thumbnails.banner]
+        .find(url => url && !failedThumbs.includes(url));
 
     const nowProg = programs.find(
         (p) => new Date(p.start_time).getTime() <= nowMs && new Date(p.end_time).getTime() > nowMs,
@@ -182,8 +182,9 @@ function ChannelRow({ channel, programs, windowStartMs, windowEndMs, nowMs, load
                     <img
                         src={thumb}
                         alt={channel.title}
-                        className="w-9 h-9 rounded object-cover bg-secondary flex-shrink-0"
+                        className="w-9 h-9 rounded object-contain bg-secondary flex-shrink-0"
                         loading="lazy"
+                        onError={() => setFailedThumbs(previous => [...previous, thumb])}
                     />
                 ) : (
                     <div className="w-9 h-9 rounded bg-secondary flex items-center justify-center flex-shrink-0">
@@ -211,6 +212,14 @@ function ChannelRow({ channel, programs, windowStartMs, windowEndMs, nowMs, load
                 aria-busy={loading}
             >
                 {loading && <span role="status" className="sr-only">Loading schedule for {channel.title}</span>}
+                {failed && <button
+                    type="button"
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={onRetry}
+                    className="absolute left-2 top-2 z-20 flex h-9 items-center gap-2 rounded border border-border bg-card px-3 text-xs text-muted-foreground"
+                    aria-label={`Retry schedule for ${channel.title}`}
+                    title={`Retry schedule for ${channel.title}`}
+                ><RefreshCw size={14} /> Retry</button>}
                 {gaps.map((gap) => (
                     <div
                         key={gap.start}
@@ -284,7 +293,7 @@ function NowLine({ windowStartMs, windowEndMs, nowMs }: { windowStartMs: number;
 // ─── Main Guide ───────────────────────────────────────────────────────────────
 
 interface EpgGuideProps {
-    channels: LiveTvChannelOut[];
+    channels?: EpgChannel[];
     embedded?: boolean;
 }
 
@@ -292,7 +301,7 @@ export default function EpgGuide({ channels, embedded = false }: EpgGuideProps) 
     const [now, setNow] = useState(() => new Date());
     const [windowStart, setWindowStart] = useState(() => roundDownToSlot(new Date()));
     const [isDragging, setIsDragging] = useState(false);
-    const [hasLoadedGuide, setHasLoadedGuide] = useState(false);
+    const [visibleChannelIds, setVisibleChannelIds] = useState<Set<string>>(() => new Set());
     const gridRef = useRef<HTMLDivElement>(null);
     const timeHeaderRef = useRef<HTMLDivElement>(null);
     const dragStartX = useRef(0);
@@ -312,37 +321,56 @@ export default function EpgGuide({ channels, embedded = false }: EpgGuideProps) 
 
     // Derive date string from window start for EPG fetching
     const dateKey = useMemo(() => formatDateKey(windowStart), [windowStart]);
-    const queryChannels = useMemo(() => [...channels].sort((first, second) =>
+    const channelList = useQuery({
+        queryKey: ["epg-channels", dateKey, 2],
+        queryFn: ({ signal }) => listEpgChannels(dateKey, 2, signal),
+        staleTime: 60_000,
+        refetchInterval: 60_000,
+        retry: 1,
+    });
+    const queryChannels = useMemo(() => (channelList.data ?? [])
+        .filter(channel => !channels || channels.some(candidate => candidate.id === channel.id))
+        .sort((first, second) =>
         Number(second.source === "rtmp" || second.source === "srt") - Number(first.source === "rtmp" || first.source === "srt"),
-    ), [channels]);
+    ), [channelList.data, channels]);
 
-    // Fetch EPG for all channels in parallel
     const epgQueries = useQueries({
         queries: queryChannels.map((ch) => ({
             queryKey: ["epg", ch.id, dateKey, 2],
-            queryFn: () => getChannelEpg(ch.id, dateKey, 2),
-            staleTime: 10_000,
-            refetchInterval: 15_000,
-            refetchOnMount: "always" as const,
+            queryFn: ({ signal }: { signal: AbortSignal }) => getChannelEpg(ch.id, dateKey, 2, signal),
+            enabled: visibleChannelIds.has(ch.id),
+            staleTime: 60_000,
+            refetchInterval: 60_000,
             retry: 1,
         })),
     });
 
-    const isLoading = epgQueries.some((q) => q.isLoading);
-    const showInitialSkeleton = !hasLoadedGuide && isLoading;
-    const hasErrors = epgQueries.some((query) => query.isError);
+    const isLoading = channelList.isFetching || epgQueries.some((q) => q.isFetching);
+    const showInitialSkeleton = channelList.isPending;
+    const hasErrors = channelList.isError || epgQueries.some((query) => query.isError);
 
     useEffect(() => {
-        if (channels.length > 0 && !isLoading) setHasLoadedGuide(true);
-    }, [channels.length, isLoading]);
+        if (!gridRef.current) return;
+        const observer = new IntersectionObserver(entries => {
+            const ids = entries.filter(entry => entry.isIntersecting)
+                .map(entry => (entry.target as HTMLElement).dataset.epgChannel!);
+            if (ids.length === 0) return;
+            setVisibleChannelIds(previous => {
+                if (ids.every(id => previous.has(id))) return previous;
+                return new Set([...previous, ...ids]);
+            });
+        }, { rootMargin: "400px 0px" });
+        gridRef.current.querySelectorAll("[data-epg-channel]").forEach(row => observer.observe(row));
+        return () => observer.disconnect();
+    }, [queryChannels]);
 
     const queriesByChannel = new Map(queryChannels.map((channel, index) => [channel.id, epgQueries[index]]));
-    const guideChannels = channels.flatMap((channel) => {
+    const guideChannels = queryChannels.map((channel) => {
         const query = queriesByChannel.get(channel.id);
         const programs = query?.data?.programs ?? [];
         const loading = query?.isPending ?? true;
         const failed = !!query?.isError && !query.data;
-        return channel.source === "external" && programs.length === 0 ? [] : [{ channel, programs, loading, failed }];
+        return { channel, programs, loading, failed };
     });
 
     function shiftWindow(hours: number) {
@@ -427,7 +455,10 @@ export default function EpgGuide({ channels, embedded = false }: EpgGuideProps) 
                 <div className="flex items-center gap-2">
                     {isLoading && <RefreshCw size={14} className="text-muted-foreground animate-spin" />}
                     {hasErrors && <button
-                        onClick={() => epgQueries.forEach((query) => { if (query.isError) void query.refetch(); })}
+                        onClick={() => {
+                            if (channelList.isError) void channelList.refetch();
+                            epgQueries.forEach((query) => { if (query.isError) void query.refetch(); });
+                        }}
                         className="p-1.5 rounded-md border border-border/50 text-muted-foreground hover:text-foreground hover:bg-surface-hover transition-colors"
                         aria-label="Retry unavailable schedules"
                         title="Retry unavailable schedules"
@@ -493,7 +524,7 @@ export default function EpgGuide({ channels, embedded = false }: EpgGuideProps) 
                 <div className="relative">
                     {showInitialSkeleton ? (
                         <div role="status" aria-label="Loading TV guide" className="w-full" aria-busy="true">
-                            {Array.from({ length: Math.min(Math.max(channels.length, 3), 8) }, (_, row) => (
+                            {Array.from({ length: 3 }, (_, row) => (
                                 <div key={row} className="flex h-14 items-center gap-3 border-b border-border/30 px-3" aria-hidden="true">
                                     <Skeleton className="h-9 w-9 flex-shrink-0 motion-reduce:animate-none" />
                                     <Skeleton className="h-3 w-24 flex-shrink-0 motion-reduce:animate-none" />
@@ -539,6 +570,7 @@ export default function EpgGuide({ channels, embedded = false }: EpgGuideProps) 
                                             nowMs={nowMs}
                                             loading={loading}
                                             failed={failed}
+                                            onRetry={() => { void queriesByChannel.get(channel.id)?.refetch(); }}
                                         />
                                     );
                                 })}

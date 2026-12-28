@@ -14,8 +14,7 @@
  *  and the full IMA3 tracking pixel suite (quartile, click, etc.).
  *
  *  Requirements:
- *   1. The IMA3 SDK script is loaded in app/layout.tsx via next/script
- *      strategy="afterInteractive".  Do NOT remove it from the layout.
+ *   1. The IMA3 SDK script is loaded on demand by loadIma() when an ad tag is set.
  *   2. Pass adConfig.tagUrl — any VAST/VPAID/VMAP tag URL.
  *   3. The component waits for window.google?.ima to be available before
  *      calling player.ima() so there is no race condition on slow connections.
@@ -243,8 +242,18 @@ export function detectInitialBandwidth(): number {
     return 2_500_000;
 }
 
-/** Poll until window.google?.ima is defined or the timeout elapses. */
-function waitForIma(timeoutMs = 10_000): Promise<void> {
+const IMA_SDK_URL = "https://imasdk.googleapis.com/js/sdkloader/ima3.js";
+
+/** Load the IMA SDK if needed, then poll until window.google?.ima is defined or the timeout elapses. */
+function loadIma(timeoutMs = 10_000): Promise<void> {
+    if (!document.querySelector(`script[src="${IMA_SDK_URL}"]`)) {
+        const script = document.createElement("script");
+        script.src = IMA_SDK_URL;
+        script.async = true;
+        // Removed on failure so the next player can try again.
+        script.onerror = () => script.remove();
+        document.head.appendChild(script);
+    }
     return new Promise((resolve, reject) => {
         const start = Date.now();
         const check = () => {
@@ -504,17 +513,11 @@ export default function VideoPlayer({
                 // registered first; without it PlayerWrapper construction throws
                 // (player.ads is undefined) and a stray onPlayerReady timer then
                 // crashes on the half-built controller. Await it before IMA loads.
+                // The wait is capped so a blocked SDK falls back to ad-free content quickly.
+                const imaReady = loadIma(4000).then(() => true, () => false);
                 await import("videojs-contrib-ads");
                 pluginImports.push(import("videojs-ima"));
-                try {
-                    // Wait for the IMA3 SDK (loaded in layout.tsx). Cap the wait so a
-                    // blocked SDK falls back to ad-free content quickly, not after 10s.
-                    await waitForIma(4000);
-                    adsReady = true;
-                } catch {
-                    // net::ERR_BLOCKED_BY_CLIENT (ad blocker) or timeout — play ad-free.
-                    adsReady = false;
-                }
+                adsReady = await imaReady;
             }
 
             await Promise.all(pluginImports);

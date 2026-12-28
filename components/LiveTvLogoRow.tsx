@@ -7,13 +7,14 @@ import { ChevronLeft, ChevronRight, Radio } from "lucide-react";
 import { listLiveTvChannels, type LiveTvChannelOut } from "@/lib/services/live-tv";
 import { useRowScroll } from "@/hooks/use-row-scroll";
 import { Skeleton } from "@/components/ui/skeleton";
+import MediaImage from "@/components/MediaImage";
 
 function ChannelLogo({ channel }: { channel: LiveTvChannelOut }) {
     const [failed, setFailed] = useState(false);
     const image = channel.thumbnails.square || channel.thumbnails.wide || channel.thumbnails.banner || channel.thumbnails.portrait;
     return <Link href={`/tv-shows/${channel.id}`} aria-label={`Watch ${channel.title}`} title={channel.title} className="group/channel shrink-0 w-[6.358rem] sm:w-[6.936rem] lg:w-[7.514rem] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary">
         <div className="flex aspect-square w-full items-center justify-center rounded-[6px] bg-card transition-transform duration-300 ease-out group-hover/channel:-translate-y-1 group-focus-visible/channel:-translate-y-1 motion-reduce:transform-none motion-reduce:transition-none">
-            {image && !failed ? <img src={image} alt={channel.title} className={`h-full w-full rounded-[6px] ${channel.thumbnails.square ? "object-cover" : "object-contain"}`} loading="lazy" onError={() => setFailed(true)} /> : <span className="text-xl font-semibold text-muted-foreground">{channel.title.split(/\s+/).map(word => word[0]).slice(0, 3).join("")}</span>}
+            {image && !failed ? <MediaImage src={image} alt={channel.title} width={120} height={120} className={`h-full w-full rounded-[6px] ${channel.thumbnails.square ? "object-cover" : "object-contain"}`} onError={() => setFailed(true)} /> : <span className="text-xl font-semibold text-muted-foreground">{channel.title.split(/\s+/).map(word => word[0]).slice(0, 3).join("")}</span>}
         </div>
         {/* <p className="mt-2 truncate text-xs font-medium text-muted-foreground transition-colors group-hover/channel:text-foreground group-focus-visible/channel:text-foreground">
             {channel.title}

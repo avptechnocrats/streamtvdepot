@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useUserPrefs } from "@/hooks/use-user-prefs";
 import { useBannerVideos, type BannerSlide } from "@/hooks/use-banner-videos";
 import { matchesAccessType } from "@/lib/services/videos";
+import BannerImage from "@/components/BannerImage";
 import { BannerSkeleton } from "@/components/BannerSkeleton";
 import { BannerTrailer, useBannerHover } from "@/components/BannerTrailer";
 import { useEffect, useState, useCallback } from "react";
@@ -81,7 +82,7 @@ function StaticBanner({ slides }: { slides: SlideData[] }) {
   const slide = slides[0];
   return (
     <section className="relative w-full h-[85vh] min-h-[500px]">
-      <img src={slide.image} alt="Featured movie" className="absolute inset-0 w-full h-full object-cover" width={1920} height={800} loading="eager" fetchPriority="high" decoding="async" />
+      <BannerImage src={slide.image} alt="Featured movie" active className="absolute inset-0 w-full h-full object-cover" />
       <div className="banner-overlay absolute inset-0" />
       <div className="banner-bottom-fade absolute inset-0 pointer-events-none" />
       <BannerContent slide={slide} />
@@ -120,16 +121,13 @@ function SliderBanner({ slides, withTrailers = false }: { slides: SlideData[]; w
     <section {...hoverProps} className="relative w-full h-[85vh] min-h-[500px] overflow-hidden group">
       {/* Slide images — fade transition */}
       {slides.map((s, i) => (
-        <img
+        <BannerImage
           key={i}
           src={s.image}
           alt={`${s.titleA} ${s.titleB}`}
+          active={i === current}
+          upcoming={i === (current + 1) % slides.length}
           className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-500 ${i === current ? "opacity-100" : "opacity-0"}`}
-          width={1920}
-          height={800}
-          loading={i === current ? "eager" : "lazy"}
-          fetchPriority={i === current ? "high" : "low"}
-          decoding="async"
         />
       ))}
       <BannerTrailer key={slide.id} src={slide.trailerUrl} hlsSrc={slide.trailerHlsUrl} hovered={trailerActive} />

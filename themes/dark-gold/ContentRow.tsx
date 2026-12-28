@@ -11,7 +11,7 @@ import { useRef } from "react";
 import { useUserPrefs } from "@/hooks/use-user-prefs";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { ContentRowProps } from "@/types/content";
-import Image from "next/image";
+import Image from "@/components/MediaImage";
 import Link from "next/link";
 
 export default function ContentRow({ title, movies }: ContentRowProps) {

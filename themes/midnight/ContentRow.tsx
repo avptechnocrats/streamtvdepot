@@ -12,7 +12,7 @@
 import { Play, Plus } from "lucide-react";
 import { useUserPrefs } from "@/hooks/use-user-prefs";
 import type { ContentRowProps } from "@/types/content";
-import Image from "next/image";
+import Image from "@/components/MediaImage";
 import Link from "next/link";
 import { VideoHoverPreview, WIDER_LANDSCAPE_CARD_WIDTH } from "@/components/VideoHoverPreview";
 

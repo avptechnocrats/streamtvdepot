@@ -16,6 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { BannerTrailer, useBannerAutoplay } from "@/components/BannerTrailer";
 import BannerTitle from "@/components/BannerTitle";
+import { bannerImageSource } from "@/components/BannerImage";
 import { useBannerVideos } from "@/hooks/use-banner-videos";
 import { useSiteSettings } from "@/hooks/use-site-settings";
 import { useUserPrefs } from "@/hooks/use-user-prefs";
@@ -144,7 +145,7 @@ export default function Banner() {
                     <img
                         key={s.id}
                         ref={i === activeIndex ? activeImageRef : undefined}
-                        src={i === activeIndex || loadedSlides.has(s.id) || (activeReady && i === nextIndex) ? s.image : undefined}
+                        {...(i === activeIndex || loadedSlides.has(s.id) || (activeReady && i === nextIndex) ? bannerImageSource(s.image) : undefined)}
                         alt={s.id === visibleSlideId ? s.title : ""}
                         aria-hidden={s.id !== visibleSlideId}
                         loading={i === activeIndex ? "eager" : "lazy"}
