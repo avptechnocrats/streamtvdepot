@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from functools import lru_cache
 
 from sqlalchemy import String, and_, case, cast, event, func, or_, select
 from sqlalchemy.orm import Session, aliased, with_loader_criteria
@@ -8,7 +9,8 @@ from app.models.client.partner_delivery import ContentLicense, PartnerContent
 
 
 def _license_conditions(license_row, country, access_type):
-    now = datetime.now(timezone.utc)
+    # Evaluated by the database, because the built criteria are reused across requests.
+    now = func.now()
     access_type = func.lower(cast(access_type, String))
     mode = case((access_type == "subscription", "svod"),
         (access_type.in_(["pay_per_view", "ppv", "rental", "rent"]), "tvod"), else_="avod")
@@ -105,12 +107,17 @@ def playback_ttl(expiry, default: int) -> int:
     return min(default, remaining)
 
 
+@lru_cache(maxsize=256)
+def _rights_options(country: str | None):
+    return tuple(
+        with_loader_criteria(model, content_rights_filter(model, country), include_aliases=False)
+        for model in (Video, Series, Episode)
+    )
+
+
 @event.listens_for(Session, "do_orm_execute")
 def filter_partner_rights(execute_state):
     if not execute_state.is_select or not execute_state.session.info.get("enforce_partner_rights") or execute_state.execution_options.get("partner_admin_preview"):
         return
     country = execute_state.session.info.get("partner_country")
-    execute_state.statement = execute_state.statement.options(*[
-        with_loader_criteria(model, content_rights_filter(model, country), include_aliases=False)
-        for model in (Video, Series, Episode)
-    ])
+    execute_state.statement = execute_state.statement.options(*_rights_options(country))

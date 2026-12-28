@@ -43,10 +43,12 @@ from app.models.superadmin.plan import SaasSubscriptionPlan
 from app.models.client.content import Category, ContentStatus, EPGProgram, LiveStream, PPVEvent, Video
 from app.models.client.advertisement import AdEventType, AdPlacement, AdStatus, AdType, Advertisement, AdvertisementEvent
 from app.models.client.content import Series, Audio, Episode
+from app.models.client.content import audio_categories, livestream_categories, series_categories, video_categories
 from app.models.client.subscription import ClientSubscriptionPlan
 from app.models.client.page import ClientPage
 from app.schemas.superadmin.client import PublicClientOut
 from app.schemas.superadmin.plan import SaasPlanOut
+from app.schemas.client.content import _refresh_thumbnail_urls
 from app.schemas.client.content import CategoryOut, EPGProgramOut, PublicLiveStreamOut, PublicPPVEventOut, PublicVideoOut, SeriesOut, AudioOut, HomeCategoryRow, HomeContentsOut, CategoryDetailOut
 from app.schemas.client.subscription import ClientPlanOut
 from app.schemas.client.theme_settings import ThemeSettingsOut
@@ -1789,6 +1791,103 @@ async def ingest_ad_beacon(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+def _epg_range(date: str | None, days: int) -> tuple[datetime, datetime]:
+    if date:
+        try:
+            start = datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="date must be YYYY-MM-DD") from exc
+    else:
+        start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    return start, start + timedelta(days=days)
+
+
+@router.get("/live-streams/epg-channels", summary="List active RTMP channels and other channels with visible EPG")
+async def list_public_epg_channels(
+    slug: str = Query(...),
+    date: str | None = Query(None),
+    days: int = Query(2, ge=1, le=7),
+    db: AsyncSession = Depends(get_db),
+):
+    client = await _resolve_client(slug, db)
+    range_start, range_end = _epg_range(date, days)
+    visible_video = or_(
+        EPGProgram.video_id.is_(None),
+        select(Video.id).where(
+            Video.id == EPGProgram.video_id,
+            Video.client_id == client.id,
+            Video.deleted_at.is_(None),
+            Video.is_active.is_(True),
+            Video.status == ContentStatus.PUBLISHED,
+        ).exists(),
+    )
+    scheduled = select(EPGProgram.id).where(
+        EPGProgram.channel_id == LiveStream.id,
+        EPGProgram.client_id == client.id,
+        EPGProgram.playout_mode != "loop",
+        EPGProgram.end_time > range_start,
+        EPGProgram.start_time < range_end,
+        EPGProgram.end_time > EPGProgram.start_time,
+        visible_video,
+    ).exists()
+    looping = select(EPGProgram.id).where(
+        EPGProgram.channel_id == LiveStream.id,
+        EPGProgram.client_id == client.id,
+        EPGProgram.playout_mode == "loop",
+        EPGProgram.duration_minutes > 0,
+        visible_video,
+    ).exists()
+    result = await db.execute(select(
+        LiveStream.id, LiveStream.title, LiveStream.source, LiveStream.is_live,
+        LiveStream.thumbnails, scheduled.label("has_schedule"),
+    ).where(
+        LiveStream.client_id == client.id,
+        LiveStream.is_active.is_(True),
+        or_(LiveStream.source == "rtmp", scheduled, looping),
+    ).order_by(LiveStream.created_at.desc()))
+    channels = result.mappings().all()
+    loop_ids = [channel["id"] for channel in channels if channel["source"] != "rtmp" and not channel["has_schedule"]]
+    valid_loop_ids: set[uuid.UUID] = set()
+    if loop_ids:
+        loop_result = await db.execute(select(
+            EPGProgram.channel_id, EPGProgram.start_time, EPGProgram.duration_minutes,
+            visible_video.label("visible"),
+        ).where(
+            EPGProgram.client_id == client.id,
+            EPGProgram.channel_id.in_(loop_ids),
+            EPGProgram.playout_mode == "loop",
+        ).order_by(EPGProgram.sort_order, EPGProgram.start_time))
+        loops: dict[uuid.UUID, list] = {}
+        for program in loop_result.mappings().all():
+            loops.setdefault(program["channel_id"], []).append(program)
+        for channel_id, programs in loops.items():
+            duration = timedelta(minutes=sum(program["duration_minutes"] for program in programs))
+            if duration <= timedelta(0):
+                continue
+            anchor = min(program["start_time"] for program in programs)
+            if anchor.tzinfo is None:
+                anchor = anchor.replace(tzinfo=timezone.utc)
+            offset = timedelta(0)
+            for program in programs:
+                start = anchor + offset
+                length = timedelta(minutes=program["duration_minutes"])
+                offset += length
+                if not program["visible"] or length <= timedelta(0):
+                    continue
+                cycle = (range_start - start) // duration
+                start += duration * cycle
+                if start + length <= range_start:
+                    start += duration
+                if start < range_end and start + length > range_start:
+                    valid_loop_ids.add(channel_id)
+                    break
+    return [{
+        "id": str(channel["id"]), "title": channel["title"],
+        "source": channel["source"], "is_live": channel["is_live"],
+        "thumbnails": _refresh_thumbnail_urls(channel["thumbnails"] or {}),
+    } for channel in channels if channel["source"] == "rtmp" or channel["has_schedule"] or channel["id"] in valid_loop_ids]
+
+
 @router.get(
     "/live-streams",
     response_model=list[PublicLiveStreamOut],
@@ -2040,11 +2139,12 @@ def _project_loop_epg(
 
     results: list[dict] = []
     cycle_start = anchor + cycle_offset
+    ordered_programs = sorted(programs, key=lambda program: program.sort_order)
 
     # Generate enough cycles to cover the range
     while cycle_start < range_end:
         slot = cycle_start
-        for prog in sorted(programs, key=lambda p: p.sort_order):
+        for prog in ordered_programs:
             prog_start = slot
             prog_end = slot + timedelta(minutes=prog.duration_minutes)
 
@@ -2112,7 +2212,7 @@ async def _get_live_stream_epg(
     """
     # Resolve the stream
     stream_result = await db.execute(
-        select(LiveStream).where(
+        select(LiveStream.id).where(
             LiveStream.id == stream_id,
             LiveStream.client_id == client_id,
             LiveStream.is_active.is_(True),
@@ -2122,23 +2222,19 @@ async def _get_live_stream_epg(
     if not stream:
         raise HTTPException(status_code=404, detail="Live stream not found.")
 
-    # Parse requested date range (UTC)
-    if date:
-        try:
-            day_start = datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=timezone.utc)
-        except ValueError as exc:
-            raise HTTPException(status_code=422, detail="date must be YYYY-MM-DD") from exc
-    else:
-        now = datetime.now(timezone.utc)
-        day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-
-    range_start = day_start
-    range_end = day_start + timedelta(days=days)
+    range_start, range_end = _epg_range(date, days)
 
     # Fetch all programs for the channel
     prog_result = await db.execute(
         select(EPGProgram)
-        .where(EPGProgram.channel_id == stream_id, EPGProgram.client_id == client_id)
+        .where(
+            EPGProgram.channel_id == stream_id,
+            EPGProgram.client_id == client_id,
+            or_(
+                EPGProgram.playout_mode == "loop",
+                and_(EPGProgram.end_time > range_start, EPGProgram.start_time < range_end),
+            ),
+        )
         .order_by(EPGProgram.sort_order, EPGProgram.start_time)
     )
     programs = prog_result.scalars().all()
@@ -2152,7 +2248,7 @@ async def _get_live_stream_epg(
         videos_result = await db.execute(
             select(Video.id).where(
                 Video.id.in_(video_ids),
-                Video.client_id == stream.client_id,
+                Video.client_id == client_id,
                 Video.deleted_at.is_(None),
                 Video.is_active.is_(True),
                 Video.status == ContentStatus.PUBLISHED,
@@ -2202,121 +2298,141 @@ async def _get_live_stream_epg(
     return {"channel_id": stream_id, "programs": [program for program in schedule_programs if visible(program)]}
 
 
-async def _fetch_category_items(
+def _home_video_out(v: Video) -> PublicVideoOut:
+    video_url, video_display_url, hls_url = _public_video_media_urls(v)
+    return PublicVideoOut(
+        id=v.id,
+        title=v.title,
+        slug=v.slug,
+        short_description=v.short_description,
+        long_description=v.long_description,
+        categories=v.categories,
+        age_rating=v.age_rating,
+        content_classification=v.content_classification,
+        language=v.language or [],
+        rating=v.rating,
+        duration=v.duration,
+        cast_crew=v.cast_crew or [],
+        related_video_ids=v.related_video_ids or [],
+        is_featured=v.is_featured,
+        is_active=v.is_active,
+        is_slider=v.is_slider,
+        is_movie_slider=v.is_movie_slider,
+        is_category_only=v.is_category_only,
+        video_url=video_url,
+        video_display_url=video_display_url,
+        hls_url=hls_url,
+        hls_display_url=_hls_display_url(v),
+        thumbnails=v.thumbnails or {},
+        trailer_type=v.trailer_type,
+        trailer_url=v.trailer_url,
+        trailer_hls_url=_trailer_hls_url(v),
+        access_type=v.access_type,
+        subscription_plan_ids=v.subscription_plan_ids or [],
+        ppv_price=v.ppv_price,
+        publish_at=v.publish_at,
+        created_at=v.created_at,
+        updated_at=v.updated_at,
+    )
+
+
+_HOME_SOURCES = {
+    "video": (Video, video_categories, "video_id", _home_video_out),
+    "series": (Series, series_categories, "series_id", SeriesOut.model_validate),
+    "livestream": (LiveStream, livestream_categories, "livestream_id", PublicLiveStreamOut.model_validate),
+    "audio": (Audio, audio_categories, "audio_id", AudioOut.model_validate),
+}
+
+
+def _home_item_filters(ctype: str, content_classification: str | None, country: str | None) -> list:
+    if ctype == "video":
+        filters = [
+            Video.deleted_at.is_(None),
+            Video.is_active.is_(True),
+            Video.status == ContentStatus.PUBLISHED,
+        ]
+        if content_classification is not None:
+            filters.append(Video.content_classification == content_classification)
+        return filters
+    if ctype == "series":
+        return [Series.status == "published", *_series_visibility_filters(country)]
+    if ctype == "livestream":
+        return [LiveStream.is_active.is_(True)]
+    return [Audio.status == "published"]
+
+
+async def _fetch_home_rows(
     ctype: str,
-    cat: Category,
-    client_id,
+    client_id: uuid.UUID,
+    offset: int,
+    limit: int,
     items_per_row: int,
     db: AsyncSession,
     content_classification: str | None = None,
     country: str | None = None,
-) -> list:
-    """Return content items for *cat* filtered strictly through the M2M join."""
-    from app.schemas.client.content import _refresh_s3_url
-    
-    if ctype == "video":
-        res = await db.execute(
-            select(Video)
-            .options(selectinload(Video.categories).lazyload("*"))
-            .join(Video.categories)
-            .where(
-                Video.client_id == client_id,
-                Category.id == cat.id,
-                Video.deleted_at.is_(None),
-                Video.is_active.is_(True),
-                Video.status == ContentStatus.PUBLISHED,
-                Video.content_classification == content_classification if content_classification is not None else True,
-            )
-            .order_by(Video.created_at.desc())
-            .limit(items_per_row)
+) -> tuple[list[HomeCategoryRow], bool]:
+    """Return one page of non-empty category rows, and whether more follow."""
+    model, link, item_column, to_out = _HOME_SOURCES[ctype]
+    visible = [
+        model.client_id == client_id,
+        *_home_item_filters(ctype, content_classification, country),
+    ]
+    categories = (await db.execute(
+        select(Category)
+        .options(lazyload("*"))
+        .where(
+            Category.client_id == client_id,
+            Category.content_types.contains([ctype]),
+            Category.is_category_row_enabled.is_(True),
+            Category.id.in_(
+                select(link.c.category_id).join(model, model.id == link.c[item_column]).where(*visible)
+            ),
         )
-        videos = []
-        for v in res.scalars().all():
-            video_url, video_display_url, hls_url = _public_video_media_urls(v)
-            video_dict = {
-                "id": v.id,
-                "title": v.title,
-                "slug": v.slug,
-                "short_description": v.short_description,
-                "long_description": v.long_description,
-                "categories": v.categories,
-                "age_rating": v.age_rating,
-                "content_classification": v.content_classification,
-                "language": v.language or [],
-                "rating": v.rating,
-                "duration": v.duration,
-                "cast_crew": v.cast_crew or [],
-                "related_video_ids": v.related_video_ids or [],
-                "is_featured": v.is_featured,
-                "is_active": v.is_active,
-                "is_slider": v.is_slider,
-                "is_movie_slider": v.is_movie_slider,
-                "is_category_only": v.is_category_only,
-                "video_url": video_url,
-                "video_display_url": video_display_url,
-                "hls_url": hls_url,
-                "hls_display_url": _hls_display_url(v),
-                "thumbnails": v.thumbnails or {},
-                "trailer_type": v.trailer_type,
-                "trailer_url": v.trailer_url,
-                "trailer_hls_url": _trailer_hls_url(v),
-                "access_type": v.access_type,
-                "subscription_plan_ids": v.subscription_plan_ids or [],
-                "ppv_price": v.ppv_price,
-                "publish_at": v.publish_at,
-                "created_at": v.created_at,
-                "updated_at": v.updated_at,
-            }
-            videos.append(PublicVideoOut(**video_dict))
-        return videos
+        .order_by(Category.sort_order, Category.name, Category.id)
+        .offset(offset)
+        .limit(limit + 1)
+    )).scalars().all()
+    has_more = len(categories) > limit
+    categories = categories[:limit]
+    if not categories:
+        return [], False
 
-    if ctype == "series":
-        res = await db.execute(
-            select(Series)
-            .options(selectinload(Series.categories).lazyload("*"))
-            .join(Series.categories)
-            .where(
-                Series.client_id == client_id,
-                Category.id == cat.id,
-                Series.status == "published",
-                *_series_visibility_filters(country),
-            )
-            .order_by(Series.created_at.desc())
-            .limit(items_per_row)
+    ranked = (
+        select(
+            model.id.label("item_id"),
+            link.c.category_id,
+            func.row_number().over(
+                partition_by=link.c.category_id,
+                order_by=(model.created_at.desc(), model.id),
+            ).label("position"),
         )
-        return [SeriesOut.model_validate(s) for s in res.scalars().all()]
+        .join(link, link.c[item_column] == model.id)
+        .where(link.c.category_id.in_([category.id for category in categories]), *visible)
+        .subquery()
+    )
+    items: dict[uuid.UUID, list] = {}
+    result = await db.execute(
+        select(model, ranked.c.category_id)
+        .options(selectinload(model.categories).lazyload("*"))
+        .join(ranked, ranked.c.item_id == model.id)
+        .where(ranked.c.position <= items_per_row)
+        .order_by(ranked.c.category_id, ranked.c.position)
+    )
+    for item, category_id in result.all():
+        items.setdefault(category_id, []).append(to_out(item))
 
-    if ctype == "livestream":
-        res = await db.execute(
-            select(LiveStream)
-            .options(selectinload(LiveStream.categories).lazyload("*"))
-            .join(LiveStream.categories)
-            .where(
-                LiveStream.client_id == client_id,
-                Category.id == cat.id,
-                LiveStream.is_active.is_(True),
-            )
-            .order_by(LiveStream.created_at.desc())
-            .limit(items_per_row)
+    return [
+        HomeCategoryRow(
+            category_id=category.id,
+            category_name=category.name,
+            category_slug=category.slug,
+            content_type=ctype,
+            thumbnail_view=category.thumbnail_view,
+            items=items[category.id],
         )
-        return [PublicLiveStreamOut.model_validate(ls) for ls in res.scalars().all()]
-
-    if ctype == "audio":
-        res = await db.execute(
-            select(Audio)
-            .options(selectinload(Audio.categories).lazyload("*"))
-            .join(Audio.categories)
-            .where(
-                Audio.client_id == client_id,
-                Category.id == cat.id,
-                Audio.status == "published",
-            )
-            .order_by(Audio.created_at.desc())
-            .limit(items_per_row)
-        )
-        return [AudioOut.model_validate(a) for a in res.scalars().all()]
-
-    return []
+        for category in categories
+        if category.id in items
+    ], has_more
 
 
 @router.get(
@@ -2363,42 +2479,11 @@ async def get_home_contents(
     has_more = False
 
     for ctype in types_to_query:
-        cats_result = await db.execute(
-            select(Category)
-            .options(lazyload("*"))
-            .where(
-                Category.client_id == client.id,
-                Category.content_types.contains([ctype]),
-                Category.is_category_row_enabled.is_(True),
-            )
-            .order_by(Category.sort_order, Category.name)
+        rows, more = await _fetch_home_rows(
+            ctype, client.id, offset, page_size, items_per_row, db, content_classification, _series_country(request)
         )
-        all_cats = cats_result.scalars().all()
-
-        # Walk categories for this type, skip empties, paginate
-        non_empty: list[HomeCategoryRow] = []
-        for cat in all_cats:
-            # Stop early once we have one extra beyond what this page needs
-            if len(non_empty) > offset + page_size:
-                break
-            items = await _fetch_category_items(ctype, cat, client.id, items_per_row, db, content_classification, _series_country(request))
-            if not items:
-                continue
-            non_empty.append(
-                HomeCategoryRow(
-                    category_id=cat.id,
-                    category_name=cat.name,
-                    category_slug=cat.slug,
-                    content_type=ctype,
-                    thumbnail_view=cat.thumbnail_view,
-                    items=items,
-                )
-            )
-
-        page_slice = non_empty[offset: offset + page_size]
-        if len(non_empty) > offset + page_size:
-            has_more = True
-        collected.extend(page_slice)
+        has_more = has_more or more
+        collected.extend(rows)
 
     return HomeContentsOut(
         rows=collected,

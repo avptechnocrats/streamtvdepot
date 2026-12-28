@@ -16,6 +16,7 @@ import logging
 import re
 import uuid
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from typing import Optional
 from urllib.parse import quote
@@ -37,14 +38,20 @@ _PRESIGN_GET_EXPIRY = 604_800
 _S3_CONFIG = Config(signature_version="s3v4")
 
 
-def get_s3_client():
+@lru_cache(maxsize=4)
+def _build_s3_client(region: str, access_key_id: str, secret_access_key: str):
     return boto3.client(
         "s3",
-        region_name=settings.AWS_REGION,
-        aws_access_key_id=settings.AWS_ACCESS_KEY_ID,
-        aws_secret_access_key=settings.AWS_SECRET_ACCESS_KEY,
+        region_name=region,
+        aws_access_key_id=access_key_id,
+        aws_secret_access_key=secret_access_key,
         config=_S3_CONFIG,
     )
+
+
+def get_s3_client():
+    # Keyed by credentials, so a change on the settings page takes effect at once.
+    return _build_s3_client(settings.AWS_REGION, settings.AWS_ACCESS_KEY_ID, settings.AWS_SECRET_ACCESS_KEY)
 
 
 def partner_aws_client(service: str, region: str):
