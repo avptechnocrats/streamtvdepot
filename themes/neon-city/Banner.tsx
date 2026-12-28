@@ -18,6 +18,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { useUserPrefs } from "@/hooks/use-user-prefs";
 import { useBannerVideos, type BannerSlide } from "@/hooks/use-banner-videos";
+import BannerImage from "@/components/BannerImage";
 import { BannerSkeleton } from "@/components/BannerSkeleton";
 import { BannerTrailer, useBannerHover } from "@/components/BannerTrailer";
 import { addToWatchlist, removeFromWatchlist, getWatchlist, type WatchlistItem } from "@/lib/services/watchlist";
@@ -94,16 +95,13 @@ export default function Banner() {
         <section {...hoverProps} className="relative w-full h-[90vh] min-h-[520px] overflow-hidden">
             {/* Slide images */}
             {slides.map((s, i) => (
-                <img
+                <BannerImage
                     key={i}
                     src={s.image}
                     alt={`${s.titleA} ${s.titleB}`}
+                    active={i === current}
+                    upcoming={i === (current + 1) % slides.length}
                     className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-700 ${i === current ? "opacity-100" : "opacity-0"}`}
-                    width={1920}
-                    height={800}
-                    loading={i === current ? "eager" : "lazy"}
-                    fetchPriority={i === current ? "high" : "low"}
-                    decoding="async"
                 />
             ))}
 

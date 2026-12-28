@@ -15,7 +15,9 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { useUserPrefs } from "@/hooks/use-user-prefs";
 import { useBannerVideos, type BannerSlide } from "@/hooks/use-banner-videos";
+import BannerImage from "@/components/BannerImage";
 import { BannerSkeleton } from "@/components/BannerSkeleton";
+import MediaImage from "@/components/MediaImage";
 import { BannerTrailer, useBannerHover } from "@/components/BannerTrailer";
 import { addToWatchlist, removeFromWatchlist, getWatchlist, type WatchlistItem } from "@/lib/services/watchlist";
 import { toast } from "@/hooks/use-toast";
@@ -97,15 +99,13 @@ export default function Banner() {
                 {/* RIGHT — movie image */}
                 <div className="absolute inset-0">
                     {slides.map((sl, i) => (
-                        <img
+                        <BannerImage
                             key={i}
                             src={sl.image}
                             alt={sl.title}
+                            active={i === current}
+                            upcoming={i === (current + 1) % slides.length}
                             className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-700 ${i === current ? "opacity-100" : "opacity-0"}`}
-                            width={1920} height={800}
-                            loading={i === current ? "eager" : "lazy"}
-                            fetchPriority={i === current ? "high" : "low"}
-                            decoding="async"
                         />
                     ))}
 
@@ -176,7 +176,7 @@ export default function Banner() {
                 <div className="flex gap-2.5 overflow-x-auto scrollbar-hide">
                     {trending.map((t, i) => (
                         <div key={i} className="flex-shrink-0 relative group cursor-pointer">
-                            <img
+                            <MediaImage
                                 src={t.image} alt={t.title} width={160} height={90}
                                 className="w-36 h-20 object-cover rounded-sm group-hover:brightness-110 transition-all"
                             />

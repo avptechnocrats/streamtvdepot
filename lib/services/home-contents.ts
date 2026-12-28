@@ -3,6 +3,7 @@ import publicApiClient from "./public-client";
 import type { ThumbnailView } from "./categories";
 
 export const HOME_CONTENT_ITEMS_PER_ROW = 12;
+export const HOME_ROWS_PER_PAGE = 3;
 
 interface HomeVideoItemThumbnails {
     video_title_image?: string | null;
@@ -42,7 +43,7 @@ export interface HomeCategoryRow {
     items: HomeVideoItem[];
 }
 
-interface HomeContentsResponse {
+export interface HomeContentsResponse {
     rows: HomeCategoryRow[];
     page: number;
     page_size: number;
@@ -69,7 +70,7 @@ function isTenantlessLocalRequest(): boolean {
 
 export async function fetchHomeVideoRows({
     page = 1,
-    pageSize = 3,
+    pageSize = HOME_ROWS_PER_PAGE,
     itemsPerRow = HOME_CONTENT_ITEMS_PER_ROW,
     categoryId,
     contentType = "video",
@@ -111,14 +112,31 @@ export async function fetchHomeVideoRows({
     }
 }
 
-export function homeVideoRowsQueryOptions(page: number) {
+function shuffleRowItems(data: HomeContentsResponse): HomeContentsResponse {
     return {
-        queryKey: ["home-video-rows", page] as const,
-        queryFn: () => fetchHomeVideoRows({ page }),
-        staleTime: 60_000,
-        retry: false as const,
+        ...data,
+        rows: data.rows.map(row => {
+            const items = [...row.items];
+            for (let index = items.length - 1; index > 0; index--) {
+                const randomIndex = Math.floor(Math.random() * (index + 1));
+                [items[index], items[randomIndex]] = [items[randomIndex], items[index]];
+            }
+            return { ...row, items };
+        }),
     };
 }
 
-// Infinite scroll: UI should call fetchHomeVideoRows({ page, ... }) as needed.
-// Remove fetchAllHomeVideoRows; paging is now UI-driven.
+export function homeVideoRowsQueryOptions(
+    fetchPage: (page: number) => Promise<HomeContentsResponse> = page => fetchHomeVideoRows({ page }),
+) {
+    return {
+        queryKey: ["home-video-rows"] as const,
+        // Shuffled here rather than in render so server and browser markup match.
+        queryFn: async ({ pageParam }: { pageParam: number }) => shuffleRowItems(await fetchPage(pageParam)),
+        initialPageParam: 1,
+        getNextPageParam: (lastPage: HomeContentsResponse) => lastPage.has_more ? lastPage.page + 1 : undefined,
+        // A background refetch would reshuffle rows while they are being browsed.
+        staleTime: Infinity,
+        retry: 1,
+    };
+}

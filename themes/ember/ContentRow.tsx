@@ -8,7 +8,7 @@
 "use client";
 
 import { ChevronDown, ChevronLeft, ChevronRight, Check, Play, Plus } from "lucide-react";
-import Image from "next/image";
+import Image from "@/components/MediaImage";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type SyntheticEvent } from "react";
@@ -18,7 +18,7 @@ import { toast } from "@/hooks/use-toast";
 import { addToWatchlist, getWatchlist, removeFromWatchlist, type WatchlistItem } from "@/lib/services/watchlist";
 import type { ContentRowProps, Movie } from "@/types/content";
 import { useRowScroll } from "@/hooks/use-row-scroll";
-import { fetchCategories } from "@/lib/services/categories";
+import { useCategories } from "@/hooks/use-categories";
 import { BannerTrailer, useBannerAutoplay } from "@/components/BannerTrailer";
 import { VideoHoverPreview, WIDER_LANDSCAPE_CARD_WIDTH } from "@/components/VideoHoverPreview";
 import RentBadge from "@/components/RentBadge";
@@ -100,12 +100,7 @@ export function PosterCard({ movie, rank, variant = "portrait", contentType = "v
         staleTime: 60_000,
     });
     const inList = !!movie.id && watchlist.some((i) => i.video_id === movie.id && (contentType === "series" ? i.content_type === "series" : i.content_type !== "series"));
-    const { data: categoryCatalog = [] } = useQuery({
-        queryKey: ["poster-categories", contentType],
-        queryFn: () => fetchCategories(contentType),
-        enabled: expanded && !!movie.categories?.length,
-        staleTime: 5 * 60_000,
-    });
+    const categoryCatalog = useCategories(contentType, expanded && !!movie.categories?.length);
     const categoryText = Array.from(new Set((movie.categories ?? []).map(category =>
         categoryCatalog.find(item => item.slug === category || item.name === category)?.name
         ?? category.replace(/[-_]+/g, " ")

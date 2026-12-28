@@ -63,8 +63,8 @@ function toSlide(v: VideoOut): BannerSlide {
 
     const [titleA, titleB] = splitTitle(v.title);
     const year = v.publish_at
-        ? new Date(v.publish_at).getFullYear().toString()
-        : new Date(v.created_at).getFullYear().toString();
+        ? new Date(v.publish_at).getUTCFullYear().toString()
+        : new Date(v.created_at).getUTCFullYear().toString();
 
     return {
         image,

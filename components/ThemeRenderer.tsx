@@ -1,11 +1,11 @@
 
 "use client";
 
-import { useState, useEffect, useRef } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
+import { useInfiniteQuery } from "@tanstack/react-query";
 
 import { useTheme } from "@/hooks/use-theme";
-import { fetchHomeVideoRows, homeVideoRowsQueryOptions, type HomeCategoryRow } from "@/lib/services/home-contents";
+import { homeVideoRowsQueryOptions, type HomeCategoryRow } from "@/lib/services/home-contents";
 import ContentRowSkeleton from "@/components/ContentRowSkeleton";
 import ManagedBannerSlot from "@/components/ManagedBannerSlot";
 import LiveTvLogoRow from "@/components/LiveTvLogoRow";
@@ -29,7 +29,7 @@ function getMovieYear(row: HomeCategoryRow["items"][number]): string {
     const rawDate = row.publish_at || row.created_at;
     const date = new Date(rawDate);
 
-    return Number.isNaN(date.getTime()) ? "" : date.getFullYear().toString();
+    return Number.isNaN(date.getTime()) ? "" : date.getUTCFullYear().toString();
 }
 
 function getRowVariant(view: HomeCategoryRow["thumbnail_view"]): "featured" | "landscape" | "wider-landscape" {
@@ -59,66 +59,26 @@ function mapRowMovies(row: HomeCategoryRow): Movie[] {
 
 export default function ThemeRenderer() {
     const { activeTheme } = useTheme();
-    const queryClient = useQueryClient();
     const {
         Banner,
         ContentRow,
         CategoryGrid,
     } = activeTheme.components;
-    // Infinite scroll state
-    const [rows, setRows] = useState<HomeCategoryRow[]>([]);
-    const [page, setPage] = useState(1);
-    const [hasMore, setHasMore] = useState(true);
-    const [loading, setLoading] = useState(true);
-    useEffect(() => {
-        let cancelled = false;
-        async function loadPage() {
-            setLoading(true);
-            try {
-                const data = page === 1
-                    ? await queryClient.query(homeVideoRowsQueryOptions(page))
-                    : await fetchHomeVideoRows({ page });
-                if (!cancelled) {
-                    const categoryRows = data.rows.map(row => {
-                        const items = [...row.items];
-                        for (let index = items.length - 1; index > 0; index--) {
-                            const randomIndex = Math.floor(Math.random() * (index + 1));
-                            [items[index], items[randomIndex]] = [items[randomIndex], items[index]];
-                        }
-                        return { ...row, items };
-                    });
-                    setRows(prev => page === 1 ? categoryRows : [...prev, ...categoryRows]);
-                    setHasMore(data.has_more);
-                }
-            } catch {
-                if (!cancelled) {
-                    setRows([]);
-                    setHasMore(false);
-                }
-            } finally {
-                if (!cancelled) setLoading(false);
-            }
-        }
+    const { data, isPending, hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } =
+        useInfiniteQuery(homeVideoRowsQueryOptions());
+    const rows = data?.pages.flatMap(page => page.rows) ?? [];
 
-        if (page > 1 && !hasMore) return;
-        loadPage();
-        return () => { cancelled = true; };
-    }, [page, hasMore, queryClient]);
-
-    // Infinite scroll: IntersectionObserver
     const sentinelRef = useRef<HTMLDivElement | null>(null);
     useEffect(() => {
-        if (!hasMore || loading) return;
+        if (!hasNextPage || isFetchingNextPage || isFetchNextPageError) return;
         const sentinel = sentinelRef.current;
         if (!sentinel) return;
         const observer = new window.IntersectionObserver((entries) => {
-            if (entries[0].isIntersecting) {
-                setPage((p) => p + 1);
-            }
-        }, { threshold: 1 });
+            if (entries[0].isIntersecting) void fetchNextPage();
+        }, { rootMargin: "800px 0px" });
         observer.observe(sentinel);
         return () => observer.disconnect();
-    }, [hasMore, loading]);
+    }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
 
     return (
         <>
@@ -130,7 +90,7 @@ export default function ThemeRenderer() {
             <FeaturedRow />
             <ManagedBannerSlot page="/" position="top" />
             <div className={`space-y-10 py-10 ${activeTheme.id === "ember" ? "" : "lg:px-8"}`}>
-                {rows.length === 0 && loading ? (
+                {isPending ? (
                     <>
                         <ContentRowSkeleton />
                         <ContentRowSkeleton />
@@ -163,10 +123,10 @@ export default function ThemeRenderer() {
                             <ContentRow key={row.category_id} title={row.category_name} movies={mapRowMovies(row)} href={`/categories/${row.category_slug}`} variant={getRowVariant(row.thumbnail_view)} />
                         ))}
                         {/* Infinite scroll sentinel */}
-                        {hasMore && (
+                        {hasNextPage && (
                             <div ref={sentinelRef} style={{ height: 1 }} />
                         )}
-                        {loading && (
+                        {isFetchingNextPage && (
                             <>
                                 <ContentRowSkeleton />
                                 <ContentRowSkeleton />

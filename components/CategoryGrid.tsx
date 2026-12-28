@@ -1,9 +1,11 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { fetchCategories, getCategoryImageUrl, type Category } from "@/lib/services";
+import MediaImage from "@/components/MediaImage";
+import { useCategories } from "@/hooks/use-categories";
+import { getCategoryImageUrl } from "@/lib/services";
 import {
   Carousel,
   CarouselContent,
@@ -28,16 +30,8 @@ function fallbackGradient(name: string): string {
 }
 
 const CategoryGrid = ({ type, showName = true }: { type: string; showName?: boolean }) => {
-  const [categories, setCategories] = useState<Category[]>([]);
+  const categories = useCategories(type);
   const [api, setApi] = useState<CarouselApi>();
-
-  useEffect(() => {
-    fetchCategories(type)
-      .then((cats) => {
-        setCategories(cats);
-      })
-      .catch(() => { });
-  }, [type]);
 
   if (!categories.length) return null;
 
@@ -81,9 +75,12 @@ const CategoryGrid = ({ type, showName = true }: { type: string; showName?: bool
                     className="relative overflow-hidden rounded-xl border border-border/50 hover:border-primary/40 hover:scale-105 transition-all cursor-pointer aspect-[3/2] group block h-full"
                   >
                     {imgUrl ? (
-                      <div
-                        className="absolute inset-0 bg-cover bg-center transition-transform duration-500 group-hover:scale-110"
-                        style={{ backgroundImage: `url(${imgUrl})` }}
+                      <MediaImage
+                        src={imgUrl}
+                        alt={cat.name}
+                        fill
+                        sizes="(min-width: 1280px) 17vw, (min-width: 1024px) 20vw, (min-width: 768px) 25vw, (min-width: 640px) 33vw, 50vw"
+                        className="object-cover transition-transform duration-500 group-hover:scale-110"
                       />
                     ) : (
                       <div className={`absolute inset-0 bg-gradient-to-br ${fallbackGradient(cat.name)}`} />

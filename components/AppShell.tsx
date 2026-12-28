@@ -4,7 +4,6 @@ import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
-import { HOME_BANNER_QUERY_KEY } from "@/hooks/use-banner-videos";
 import { useThemeSettings } from "@/hooks/use-theme-settings";
 import { useTheme } from "@/hooks/use-theme";
 import { useUserPrefs } from "@/hooks/use-user-prefs";
@@ -12,8 +11,6 @@ import { useSiteSettings } from "@/hooks/use-site-settings";
 import TenantMaintenanceScreen from "@/components/TenantMaintenanceScreen";
 import { checkTenantAvailability } from "@/lib/services/tenant-status";
 import { fetchPublicActiveMenus, type PublicActiveMenus } from "@/lib/services/menus";
-import { homeVideoRowsQueryOptions } from "@/lib/services/home-contents";
-import { listSliderVideos } from "@/lib/services/videos";
 
 export default function AppShell({ children, initialMenus }: { children: React.ReactNode; initialMenus: PublicActiveMenus | null }) {
     useThemeSettings();
@@ -36,12 +33,6 @@ export default function AppShell({ children, initialMenus }: { children: React.R
     const [mounted, setMounted] = useState(false);
 
     useEffect(() => setMounted(true), []);
-
-    useEffect(() => {
-        if (pathname !== "/") return;
-        void queryClient.query({ queryKey: HOME_BANNER_QUERY_KEY, queryFn: listSliderVideos, staleTime: 5 * 60_000, retry: 1 }).catch(() => undefined);
-        void queryClient.query(homeVideoRowsQueryOptions(1)).catch(() => undefined);
-    }, [pathname, queryClient]);
 
     useEffect(() => {
         let cancelled = false;

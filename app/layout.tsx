@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Script from "next/script";
 import { headers } from "next/headers";
 import "./globals.css";
 import Providers from "@/components/Providers";
@@ -63,15 +62,6 @@ export default async function RootLayout({
                 {bundledLogoUrl && <link rel="preload" as="image" href={bundledLogoUrl} fetchPriority="high" />}
             </head>
             <body>
-                {/*
-                  * Google IMA3 SDK — required by videojs-ima for VAST / VPAID / VMAP ads.
-                  * strategy="afterInteractive" loads it after hydration; the VideoPlayer
-                  * component waits for window.google?.ima to exist before calling player.ima().
-                  */}
-                <Script
-                    src="https://imasdk.googleapis.com/js/sdkloader/ima3.js"
-                    strategy="afterInteractive"
-                />
                 <Providers initialTheme={shell.theme} initialSiteSettings={shell.siteSettings}>
                     <AppShell initialMenus={shell.menus}>{children}</AppShell>
                 </Providers>

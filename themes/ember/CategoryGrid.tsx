@@ -8,8 +8,9 @@
 
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { fetchCategories, getCategoryImageUrl, type Category } from "@/lib/services/categories";
+import MediaImage from "@/components/MediaImage";
+import { useCategories } from "@/hooks/use-categories";
+import { getCategoryImageUrl } from "@/lib/services/categories";
 import type { CategoryGridProps } from "@/types/category";
 import { useRowScroll } from "@/hooks/use-row-scroll";
 
@@ -23,14 +24,8 @@ const GRADIENTS = [
 ];
 
 export default function CategoryGrid({ type, showName = true }: CategoryGridProps) {
-    const [categories, setCategories] = useState<Category[]>([]);
+    const categories = useCategories(type);
     const { scrollRef, canScrollLeft, canScrollRight } = useRowScroll(categories.length);
-
-    useEffect(() => {
-        fetchCategories(type)
-            .then(setCategories)
-            .catch(() => { });
-    }, [type]);
 
     if (!categories.length) return null;
 
@@ -60,9 +55,12 @@ export default function CategoryGrid({ type, showName = true }: CategoryGridProp
                             >
                                 <div className="relative aspect-[4/3] overflow-hidden rounded-lg group-hover/tile:ring-1 group-hover/tile:ring-primary/20 group-hover/tile:shadow-[0_16px_40px_rgba(0,0,0,0.7),0_0_30px_hsl(var(--primary)/0.3)] group-focus-visible/tile:ring-1 group-focus-visible/tile:ring-primary/20 group-focus-visible/tile:shadow-[0_16px_40px_rgba(0,0,0,0.7),0_0_30px_hsl(var(--primary)/0.3)] transition-shadow">
                                     {img ? (
-                                        <div
-                                            className="absolute inset-0 bg-cover bg-center transition-transform duration-300 group-hover/tile:scale-110"
-                                            style={{ backgroundImage: `url(${img})` }}
+                                        <MediaImage
+                                            src={img}
+                                            alt={cat.name}
+                                            fill
+                                            sizes="(min-width: 1024px) 208px, (min-width: 640px) 192px, 176px"
+                                            className="object-cover transition-transform duration-300 group-hover/tile:scale-110"
                                         />
                                     ) : (
                                         <div className={`absolute inset-0 bg-gradient-to-br ${GRADIENTS[cat.name.charCodeAt(0) % GRADIENTS.length]}`} />

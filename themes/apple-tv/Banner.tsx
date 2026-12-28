@@ -18,6 +18,7 @@ import { Play, Info, ChevronLeft, ChevronRight } from "lucide-react";
 import { useEffect, useState, useCallback } from "react";
 import { useUserPrefs } from "@/hooks/use-user-prefs";
 import { useBannerVideos, type BannerSlide } from "@/hooks/use-banner-videos";
+import BannerImage from "@/components/BannerImage";
 import { BannerSkeleton } from "@/components/BannerSkeleton";
 import { BannerTrailer, useBannerHover } from "@/components/BannerTrailer";
 
@@ -71,16 +72,13 @@ export default function Banner() {
 
             {/* Slide images */}
             {slides.map((s, i) => (
-                <img
+                <BannerImage
                     key={i}
                     src={s.image}
                     alt={s.title}
+                    active={i === current}
+                    upcoming={i === (current + 1) % slides.length}
                     className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-700 ${i === current ? "opacity-100" : "opacity-0"}`}
-                    width={1920}
-                    height={800}
-                    loading={i === current ? "eager" : "lazy"}
-                    fetchPriority={i === current ? "high" : "low"}
-                    decoding="async"
                 />
             ))}
 

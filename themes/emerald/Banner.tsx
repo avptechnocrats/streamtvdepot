@@ -15,6 +15,7 @@ import Link from "next/link";
 import { useAuth } from "@/hooks/use-auth";
 import { useUserPrefs } from "@/hooks/use-user-prefs";
 import { useBannerVideos, type BannerSlide } from "@/hooks/use-banner-videos";
+import BannerImage from "@/components/BannerImage";
 import { BannerSkeleton } from "@/components/BannerSkeleton";
 import { BannerTrailer, useBannerHover } from "@/components/BannerTrailer";
 import { addToWatchlist, removeFromWatchlist, getWatchlist, type WatchlistItem } from "@/lib/services/watchlist";
@@ -83,13 +84,11 @@ export default function Banner() {
             <div {...hoverProps} className="relative overflow-hidden">
                 {/* Background image */}
                 {featured.map((fi, i) => (
-                    <img
+                    <BannerImage
                         key={i} src={fi.image} alt={fi.title}
+                        active={i === current}
+                        upcoming={i === (current + 1) % featured.length}
                         className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-700 ${i === current ? "opacity-100" : "opacity-0"}`}
-                        width={1920} height={800}
-                        loading={i === current ? "eager" : "lazy"}
-                        fetchPriority={i === current ? "high" : "low"}
-                        decoding="async"
                     />
                 ))}
 

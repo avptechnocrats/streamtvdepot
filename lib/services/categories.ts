@@ -26,6 +26,10 @@ export function getCategoryImageUrl(cat: Category): string | null {
     );
 }
 
+export function categoriesQueryKey(type?: string) {
+    return ["poster-categories", type] as const;
+}
+
 export async function fetchCategories(contentType?: string): Promise<Category[]> {
     const { data } = await publicApiClient.get<Category[]>("/categories", {
         params: {
