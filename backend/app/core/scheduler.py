@@ -14,6 +14,7 @@ from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy import func, select, update
 
 from app.core.database import AsyncSessionLocal
+from app.core.legal_archive import purge_expired_archives
 from app.models.superadmin.scheduler_job_run import SchedulerJobRun, SchedulerJobStatus
 from app.tasks.monthly_usage import collect_monthly_usage
 from app.tasks.subscription_renewal import (
@@ -485,6 +486,7 @@ def schedule_jobs() -> AsyncIOScheduler:
         replace_existing=True,
     )
 
+    scheduler.add_job(purge_expired_archives, trigger="interval", hours=1, id="purge_expired_archives", max_instances=1)
     scheduler.start()
     logger.info("Scheduled jobs initialized")
     return scheduler

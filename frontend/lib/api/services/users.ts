@@ -1,6 +1,28 @@
 import apiClient from "../client";
 import { ENDPOINTS } from "../endpoints";
 
+export interface DisputeLookup {
+    ticket: string;
+    reason: string;
+    kind: string;
+    reference: string;
+}
+
+export interface DisputeResult {
+    deleted_at: string;
+    contact: { name: string | null; email: string | null; phone: string | null };
+    payments: { id: string; gateway_transaction_id: string | null; reference_type: string | null; reference_id: string | null; amount: number; currency: string; status: string; paid_at: string | null; created_at: string; refunded_at: string | null }[];
+    invoices: { invoice_number: string; payment_id: string; issued_at: string; amount: number; currency: string }[];
+    subscriptions: { id: string; plan_id: string; status: string; started_at: string; expires_at: string | null; cancelled_at: string | null; content_id: string | null; payment_id: string | null }[];
+    rentals: { id: string; rental_id: string; amount_paid: number; rented_at: string; expires_at: string }[];
+    more: boolean;
+}
+
+export async function lookupDeletedAccount(lookup: DisputeLookup, page: number) {
+    const response = await apiClient.post<DisputeResult>(`${ENDPOINTS.admin.users}/deleted-accounts/lookup`, { ...lookup, page });
+    return response.data;
+}
+
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export interface EndUserOut {

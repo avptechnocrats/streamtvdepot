@@ -47,6 +47,7 @@ from app.core.storage import get_s3_client
 from app.core.system_mail import get_client_footer_text, get_client_logo_url, send_system_email
 from app.models.auth.password_reset import PasswordResetToken, ResetUserType
 from app.models.client.content import MediaAsset
+from app.core.legal_archive import erase_viewer
 from app.models.client.subscription import SubscriptionStatus, UserSubscription
 from app.models.client.user import EndUser
 from app.models.superadmin.client import Client
@@ -59,8 +60,11 @@ from app.schemas.auth import (
     PhoneOtpRequest,
     PhoneOtpVerifyRequest,
     PhoneVerificationStartRequest,
+    PhoneChallenge,
+    PhoneVerificationResponse,
     PhoneVerificationConfirmRequest,
     RefreshRequest,
+    RemoveAccountRequest,
     ResendVerificationRequest,
     ResendVerificationResponse,
     ResetPasswordRequest,
@@ -691,17 +695,51 @@ async def verify_phone_login_otp(payload: PhoneOtpVerifyRequest, db: AsyncSessio
     raise HTTPException(status_code=410, detail="Start sign-in again to verify all required codes.")
 
 
-@router.post("/account/phone-verification/send", response_model=ResendVerificationResponse)
+def _phone_code_hash(challenge_id: str, otp: str) -> str:
+    return hmac.new(settings.SECRET_KEY.encode(), f"phone-change:{challenge_id}:{otp}".encode(), hashlib.sha256).hexdigest()
+
+
+async def _issue_phone_code(cache, key, client, credentials, pending, previous=None):
+    current = pending["current_required"]
+    destination = pending["original"] if current else pending["phone"]
+    if not await cache.set(f"{key}:cooldown:{current}", "1", nx=True, ex=60):
+        raise HTTPException(status_code=429, detail="Wait 60 seconds before requesting another code.")
+    if (not await _phone_rate_limit(cache, f"{key}:send:{current}", 3, 600)
+            or not await _phone_rate_limit(cache, f"{_login_identifier_key(client.id, destination)}:enroll", 5, 900)
+            or not await _phone_rate_limit(cache, f"login-2fa:{client.id}:send", settings.LOGIN_2FA_TENANT_SEND_LIMIT_PER_HOUR, 3600)):
+        raise HTTPException(status_code=429, detail="Too many requests. Please try again later.")
+    challenge_id = secrets.token_urlsafe(32)
+    otp = f"{secrets.randbelow(1_000_000):06d}"
+    pending.update(challenge_id=challenge_id, digest=_phone_code_hash(challenge_id, otp))
+    try:
+        await send_sms_otp(credentials, destination, otp)
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(status_code=503, detail="Could not send the verification code. Please try again.")
+    raw = json.dumps(pending)
+    if previous is None:
+        await cache.set(f"{key}:pending", raw, ex=300)
+    elif not await cache.eval(
+        "if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end; redis.call('SET', KEYS[1], ARGV[2], 'EX', 300); return 1",
+        1, f"{key}:pending", previous, raw,
+    ):
+        raise HTTPException(status_code=409, detail="Verification expired. Start again.")
+    label = "current" if current else "requested"
+    return PhoneVerificationResponse(challenge_id=challenge_id, current_required=current,
+        message=f"Enter the code sent to your {label} number ending in {destination[-4:]}. It expires in 5 minutes.")
+
+
+@router.post("/account/phone-verification/send", response_model=PhoneVerificationResponse)
 async def send_phone_verification(
     payload: PhoneVerificationStartRequest,
     db: AsyncSession = Depends(get_db),
     current_user: EndUser = Depends(get_current_end_user),
 ):
-    phone = _login_phone(current_user)
-    if not phone:
-        raise HTTPException(status_code=422, detail="Save a phone number with its country code first.")
-    if current_user.is_phone_verified:
-        return ResendVerificationResponse(message="Phone number is already verified.")
+    phone = payload.phone
+    original = _login_phone(current_user)
+    if current_user.is_phone_verified and not original:
+        raise HTTPException(status_code=409, detail="Contact support to recover your current number.")
+    if current_user.is_phone_verified and original == phone:
+        raise HTTPException(status_code=409, detail="This phone number is already verified.")
     client_result = await db.execute(select(Client).where(Client.id == current_user.client_id, Client.is_active.is_(True)))
     client = client_result.scalar_one_or_none()
     credentials = _sms_settings(client) if client else None
@@ -716,30 +754,33 @@ async def send_phone_verification(
                 raise HTTPException(status_code=400, detail="Incorrect password.")
             if not await _phone_available_for_user(db, current_user, phone):
                 raise HTTPException(status_code=409, detail="This phone number is already associated with another account. Contact support.")
-            if not await _phone_rate_limit(cache, f"{key}:send", 3, 600) or not await _phone_rate_limit(cache, f"login-2fa:{client.id}:send", settings.LOGIN_2FA_TENANT_SEND_LIMIT_PER_HOUR, 3600):
-                raise HTTPException(status_code=429, detail="Too many requests. Please try again later.")
-            try:
-                await send_sms_otp(credentials, phone)
-            except httpx.HTTPStatusError as error:
-                logger.warning("%s phone enrollment failed for tenant %s with status %s", credentials[0], client.id, error.response.status_code)
-                raise HTTPException(status_code=503, detail="Could not send the verification code. Please try again.")
-            except (httpx.HTTPError, ValueError) as error:
-                logger.warning("%s phone enrollment failed for tenant %s: %s", credentials[0], client.id, type(error).__name__)
-                raise HTTPException(status_code=503, detail="Could not send the verification code. Please try again.")
             pending = {"phone": phone, "provider": credentials[0], "account_sid": credentials[1], "service_sid": credentials[3],
+                       "original": original, "verified": bool(current_user.is_phone_verified), "current_required": bool(current_user.is_phone_verified),
                        "password_hash": hmac.new(settings.SECRET_KEY.encode(), current_user.hashed_password.encode(), hashlib.sha256).hexdigest()}
-            await cache.set(f"{key}:pending", json.dumps(pending), ex=600)
+            return await _issue_phone_code(cache, key, client, credentials, pending)
     except (RedisError, OSError):
         raise HTTPException(status_code=503, detail="Phone verification is temporarily unavailable.")
-    return ResendVerificationResponse(message="A verification code has been sent to your phone.")
 
 
-@router.post("/account/phone-verification/confirm", response_model=EndUserOut)
+@router.post("/account/phone-verification/resend", response_model=PhoneVerificationResponse)
+async def resend_phone_verification(
+    payload: PhoneChallenge,
+    db: AsyncSession = Depends(get_db),
+    current_user: EndUser = Depends(get_current_end_user),
+):
+    return await _check_phone_challenge(payload, db, current_user)
+
+
+@router.post("/account/phone-verification/confirm", response_model=PhoneVerificationResponse | EndUserOut)
 async def confirm_phone_verification(
     payload: PhoneVerificationConfirmRequest,
     db: AsyncSession = Depends(get_db),
     current_user: EndUser = Depends(get_current_end_user),
 ):
+    return await _check_phone_challenge(payload, db, current_user)
+
+
+async def _check_phone_challenge(payload: PhoneChallenge, db: AsyncSession, current_user: EndUser):
     invalid = HTTPException(status_code=400, detail="Invalid or expired verification code.")
     key = f"phone-enrollment:{current_user.client_id}:{current_user.id}"
     try:
@@ -747,61 +788,53 @@ async def confirm_phone_verification(
             raw = await cache.get(f"{key}:pending")
             if not raw:
                 raise invalid
-            if not await _phone_rate_limit(cache, f"{key}:verify", 5, 600):
-                raise HTTPException(status_code=429, detail="Too many attempts. Please try again later.")
             pending = json.loads(raw)
-            client_result = await db.execute(select(Client).where(Client.id == current_user.client_id, Client.is_active.is_(True)))
-            client = client_result.scalar_one_or_none()
-            credentials = _sms_settings(client) if client else None
-            if not _sms_settings_match_pending(credentials, pending):
+            if pending.get("challenge_id") != payload.challenge_id:
                 raise invalid
-            assert credentials is not None
-            provider, account_sid, token, service_sid = credentials
-            try:
-                async with httpx.AsyncClient(timeout=10) as http:
-                    if provider == "msg91":
-                        response = await http.get(
-                            "https://control.msg91.com/api/v5/otp/verify", headers={"authkey": token},
-                            params={"mobile": pending["phone"].lstrip("+"), "otp": payload.otp},
-                        )
-                    else:
-                        response = await http.post(
-                            f"https://verify.twilio.com/v2/Services/{service_sid}/VerificationCheck",
-                            auth=(account_sid, token), data={"To": pending["phone"], "Code": payload.otp},
-                        )
-                if response.status_code == 429:
+            confirming = isinstance(payload, PhoneVerificationConfirmRequest)
+            if confirming:
+                if not await _phone_rate_limit(cache, f"{key}:verify:{payload.challenge_id}", 5, 900) or not await _phone_rate_limit(cache, f"{key}:checks", 12, 900):
                     raise HTTPException(status_code=429, detail="Too many attempts. Please try again later.")
-                if response.status_code in (401, 403) or response.status_code >= 500:
-                    raise HTTPException(status_code=503, detail="Phone verification is temporarily unavailable.")
-                body = response.json() if response.is_success else {}
-                if not isinstance(body, dict):
-                    raise ValueError("Invalid verification response")
-                if not response.is_success or (body.get("type") != "success" if provider == "msg91" else body.get("status") != "approved"):
+                if not secrets.compare_digest(pending["digest"], _phone_code_hash(payload.challenge_id, payload.otp)):
                     raise invalid
-            except (httpx.HTTPError, ValueError):
-                raise HTTPException(status_code=503, detail="Phone verification is temporarily unavailable.")
-            locked_client = await db.execute(select(Client).where(Client.id == current_user.client_id).with_for_update().execution_options(populate_existing=True))
+            final = confirming and not pending["current_required"]
+            client_query = select(Client).where(Client.id == current_user.client_id)
+            if final:
+                client_query = client_query.with_for_update()
+            locked_client = await db.execute(client_query.execution_options(populate_existing=True))
             client = locked_client.scalar_one_or_none()
             credentials = _sms_settings(client) if client and client.is_active else None
             if not _sms_settings_match_pending(credentials, pending):
                 raise invalid
-            result = await db.execute(select(EndUser).where(
+            user_query = select(EndUser).where(
                 EndUser.id == current_user.id, EndUser.client_id == current_user.client_id,
-            ).with_for_update().execution_options(populate_existing=True))
+            )
+            if final:
+                user_query = user_query.with_for_update()
+            result = await db.execute(user_query.execution_options(populate_existing=True))
             user = result.scalar_one_or_none()
-            if not user or not user.is_active or not user.is_email_verified or _login_phone(user) != pending["phone"]:
+            if not user or not user.is_active or not user.is_email_verified or _login_phone(user) != pending["original"] or bool(user.is_phone_verified) != pending["verified"]:
                 raise invalid
             password_hash = hmac.new(settings.SECRET_KEY.encode(), user.hashed_password.encode(), hashlib.sha256).hexdigest()
             if not secrets.compare_digest(password_hash, pending["password_hash"]) or not await _phone_available_for_user(db, user, pending["phone"]):
                 raise invalid
-            if await cache.getdel(f"{key}:pending") != raw:
+            if not final:
+                if confirming:
+                    pending["current_required"] = False
+                return await _issue_phone_code(cache, key, client, credentials, pending, raw)
+            if not await cache.eval("if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end; return 0", 1, f"{key}:pending", raw):
                 raise invalid
+            user.phone = pending["phone"]
             user.is_phone_verified = True
             try:
                 await db.flush()
                 await db.refresh(user)
             except IntegrityError:
                 raise HTTPException(status_code=409, detail="This phone number is already verified for another account.")
+            subject = "Your account phone number was verified"
+            body = f"The phone number ending in {user.phone[-4:]} is now verified on your account. If you did not make this change, contact support immediately."
+            await send_system_email(db, event_key="end_user_phone_verified", to_email=user.email, to_name=user.full_name,
+                subject=subject, body_text=body, body_html=f"<p>{body}</p>", client_id=user.client_id)
             asset_map = await load_avatar_asset_map(db, client_id=user.client_id, users=[user])
             return serialize_end_user(user, asset_map)
     except (RedisError, OSError):
@@ -1149,16 +1182,47 @@ async def get_my_profile(
     return serialize_end_user(current_user, asset_map)
 
 
+@router.delete("/account", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_my_account(
+    payload: RemoveAccountRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: EndUser = Depends(get_current_end_user),
+):
+    client_id, user_id = current_user.client_id, current_user.id
+    try:
+        async with Redis.from_url(settings.REDIS_URL, socket_connect_timeout=2, socket_timeout=2, decode_responses=True) as cache:
+            if not await _phone_rate_limit(cache, f"remove-account:{client_id}:{user_id}", 5, 900):
+                raise HTTPException(status_code=429, detail="Too many attempts. Try again in 15 minutes.")
+    except (RedisError, OSError):
+        raise HTTPException(status_code=503, detail="Account removal is temporarily unavailable.")
+
+    result = await db.execute(select(EndUser).where(
+        EndUser.id == user_id, EndUser.client_id == client_id, EndUser.is_active.is_(True),
+    ).with_for_update().execution_options(populate_existing=True))
+    user = result.scalar_one_or_none()
+    if not user or not verify_password(payload.current_password, user.hashed_password):
+        raise HTTPException(status_code=403, detail="Current password is incorrect.")
+
+    await erase_viewer(db, user, user_id)
+
+
 @router.patch("/account", response_model=EndUserOut, summary="Update current end-user profile")
 async def update_my_profile(
     payload: EndUserUpdate,
     db: AsyncSession = Depends(get_db),
     current_user: EndUser = Depends(get_current_end_user),
 ):
+    locked_user = await db.scalar(select(EndUser).where(
+        EndUser.id == current_user.id, EndUser.client_id == current_user.client_id,
+        EndUser.is_active.is_(True), EndUser.deleted_at.is_(None),
+    ).with_for_update().execution_options(populate_existing=True))
+    if locked_user is None:
+        raise HTTPException(status_code=403, detail="Account unavailable")
+    current_user = locked_user
     update_data = payload.model_dump(exclude_unset=True)
     update_data.pop("is_active", None)
-    if "phone" in update_data and update_data["phone"] != current_user.phone:
-        current_user.is_phone_verified = False
+    if update_data.pop("phone", current_user.phone) != current_user.phone:
+        raise HTTPException(status_code=409, detail="Verify your phone number before changing it.")
 
     if "avatar_asset_id" in update_data:
         avatar_asset_id = update_data.pop("avatar_asset_id")

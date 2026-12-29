@@ -13,12 +13,14 @@ from .usage import router as usage_router
 from .alerts import router as alerts_router
 from .invoice import router as invoice_router
 from .mail_logs import router as mail_logs_router
+from .compliance import router as compliance_router
 from .jobs import router as jobs_router
 from .demo_content import router as demo_content_router
 from .demo_categories import router as demo_categories_router
 from .demo_assets import router as demo_assets_router
 
 router = APIRouter()
+router.include_router(compliance_router, prefix="/compliance", tags=["SuperAdmin Compliance"])
 
 router.include_router(dashboard_router, prefix="/dashboard", tags=["SuperAdmin – Dashboard"])
 router.include_router(clients_router, prefix="/clients", tags=["SuperAdmin – Clients"])

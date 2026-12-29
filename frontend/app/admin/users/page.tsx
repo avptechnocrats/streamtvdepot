@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Plus, Search, Users, AlertTriangle, CheckCircle2, UserCheck, UserX, Grid, RefreshCw } from "lucide-react";
-import { listUsers, deleteUser, type EndUserOut } from "@/lib/api";
+import { useQuery } from "@tanstack/react-query";
+import { listUsers, deleteUser, getCurrentRolePermissions, type EndUserOut } from "@/lib/api";
+import { DeletedAccountLookup } from "./_components/DeletedAccountLookup";
 import {
     Pagination,
     PaginationContent,
@@ -23,6 +25,9 @@ type StatusFilter = "all" | "active" | "inactive";
 const PAGE_SIZE = 10;
 
 export default function UsersPage() {
+    const [showDeleted, setShowDeleted] = useState(false);
+    const { data: permissions } = useQuery({ queryKey: ["users-dispute-permissions"], queryFn: getCurrentRolePermissions, gcTime: 0 });
+    const canLookup = permissions?.includes("*") || ["audience.manage", "audience.tickets.manage", "monetization.view", "audience.subscriptions.view", "audience.rent_ppv.view"].every(code => permissions?.includes(code));
     const [users, setUsers] = useState<EndUserOut[]>([]);
     const [total, setTotal] = useState(0);
     const [counts, setCounts] = useState({ all: 0, active: 0, inactive: 0 });
@@ -89,6 +94,8 @@ export default function UsersPage() {
 
     const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
+    if (showDeleted && canLookup) return <DeletedAccountLookup onClose={() => setShowDeleted(false)} />;
+
     const tabs: { key: StatusFilter; label: string; icon: React.ElementType }[] = [
         { key: "all", label: "All", icon: Grid },
         { key: "active", label: "Active", icon: UserCheck },
@@ -99,13 +106,16 @@ export default function UsersPage() {
         <div className="p-6 space-y-6">
 
             {/* Header */}
-            <div className="flex items-center justify-between">
-                <div>
+            <div className="flex flex-wrap items-center gap-3">
+                <div className="mr-auto">
                     <h1 className="text-xl font-bold text-foreground">Users</h1>
                     <p className="text-sm text-muted-foreground mt-0.5">
                         Manage end users registered on your platform
                     </p>
                 </div>
+                {canLookup && <button type="button" onClick={() => setShowDeleted(true)} className="flex items-center gap-2 rounded-lg border border-border px-4 py-2 text-sm font-semibold hover:bg-surface-hover">
+                    <UserX size={15} /> Deleted Accounts
+                </button>}
                 <button
                     onClick={() => setDialogMode("create")}
                     className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:brightness-110 transition-all"

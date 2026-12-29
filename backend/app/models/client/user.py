@@ -86,6 +86,7 @@ class EndUser(Base, UUIDMixin, TimestampMixin):
     """End users of a client's platform."""
 
     __tablename__ = "end_users"
+    deleted_at: Mapped[object | None] = mapped_column(DateTime(timezone=True))
     __table_args__ = (
         Index(
             "uq_end_users_verified_phone_per_client",

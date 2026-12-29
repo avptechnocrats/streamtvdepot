@@ -8,6 +8,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.end_user_avatar import load_avatar_asset_map, serialize_end_user, serialize_end_users
 from app.core.database import get_db
+from app.api.v1.admin.deleted_accounts import router as deleted_accounts_router
+from app.core.legal_archive import erase_viewer
 from app.core.dependencies import get_current_client_admin, require_permissions
 from app.core.security import admin_password_reset_url, hash_password
 from app.core.system_mail import send_system_email
@@ -27,6 +29,7 @@ from app.schemas.client.user import (
 )
 
 router = APIRouter()
+router.include_router(deleted_accounts_router)
 
 
 # ─── End Users ───────────────────────────────────────────────────────────────
@@ -40,7 +43,7 @@ async def list_end_users(
     db: AsyncSession = Depends(get_db),
     admin=Depends(get_current_client_admin),
 ):
-    status_base = select(EndUser).where(EndUser.client_id == admin._client_id)
+    status_base = select(EndUser).where(EndUser.client_id == admin._client_id, EndUser.deleted_at.is_(None))
     if search:
         status_base = status_base.where(
             EndUser.email.ilike(f"%{search}%") | EndUser.full_name.ilike(f"%{search}%")
@@ -116,7 +119,7 @@ async def get_end_user(
     admin=Depends(get_current_client_admin),
 ):
     result = await db.execute(
-        select(EndUser).where(EndUser.id == user_id, EndUser.client_id == admin._client_id)
+        select(EndUser).where(EndUser.id == user_id, EndUser.client_id == admin._client_id, EndUser.deleted_at.is_(None))
     )
     user = result.scalar_one_or_none()
     if not user:
@@ -165,7 +168,7 @@ async def update_end_user(
     admin=Depends(get_current_client_admin),
 ):
     result = await db.execute(
-        select(EndUser).where(EndUser.id == user_id, EndUser.client_id == admin._client_id)
+        select(EndUser).where(EndUser.id == user_id, EndUser.client_id == admin._client_id, EndUser.deleted_at.is_(None)).with_for_update()
     )
     user = result.scalar_one_or_none()
     if not user:
@@ -194,7 +197,7 @@ async def archive_end_user(
 ):
     """Deactivate (soft-delete) a user. They remain in the database."""
     result = await db.execute(
-        select(EndUser).where(EndUser.id == user_id, EndUser.client_id == admin._client_id)
+        select(EndUser).where(EndUser.id == user_id, EndUser.client_id == admin._client_id, EndUser.deleted_at.is_(None)).with_for_update()
     )
     user = result.scalar_one_or_none()
     if not user:
@@ -218,7 +221,7 @@ async def restore_end_user(
 ):
     """Reactivate a previously archived user."""
     result = await db.execute(
-        select(EndUser).where(EndUser.id == user_id, EndUser.client_id == admin._client_id)
+        select(EndUser).where(EndUser.id == user_id, EndUser.client_id == admin._client_id, EndUser.deleted_at.is_(None)).with_for_update()
     )
     user = result.scalar_one_or_none()
     if not user:
@@ -240,14 +243,14 @@ async def delete_end_user(
     db: AsyncSession = Depends(get_db),
     admin=Depends(get_current_client_admin),
 ):
-    """Permanently delete a user and all associated data."""
+    """Erase the profile while retaining required financial records."""
     result = await db.execute(
-        select(EndUser).where(EndUser.id == user_id, EndUser.client_id == admin._client_id)
+        select(EndUser).where(EndUser.id == user_id, EndUser.client_id == admin._client_id, EndUser.deleted_at.is_(None)).with_for_update()
     )
     user = result.scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    await db.delete(user)
+    await erase_viewer(db, user, admin.id)
 
 
 # ─── Sub-admin Users ─────────────────────────────────────────────────────────

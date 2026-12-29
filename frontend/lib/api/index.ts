@@ -39,6 +39,7 @@ export * from "./services/contact-content";
 export * from "./services/public-contact-submissions";
 export * from "./services/billing";
 export * from "./services/mail-logs";
+export * from "./services/compliance";
 export * from "./services/jobs";
 export * from "./services/licensing";
 export * from "./services/coupons";

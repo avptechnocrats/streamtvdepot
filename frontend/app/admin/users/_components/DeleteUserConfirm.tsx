@@ -18,7 +18,8 @@ export function DeleteUserConfirm({ user, onCancel, onConfirm }: DeleteUserConfi
                     <h2 className="text-base font-semibold text-foreground">Delete User</h2>
                     <p className="text-sm text-muted-foreground mt-1">
                         <span className="text-foreground font-medium">"{user.full_name}"</span> will be permanently
-                        deleted along with all their data. This action cannot be undone.
+                        removed. Financial records and restricted, encrypted identity details may be retained
+                        for legal, tax and dispute resolution purposes. This action cannot be undone.
                     </p>
                 </div>
                 <div className="flex gap-3 justify-end">

@@ -61,6 +61,7 @@ export const ENDPOINTS = {
         alertAcknowledge: (id: string) => `/superadmin/alerts/${id}/acknowledge`,
         invoice: (clientId: string) => `/superadmin/usage/${clientId}/invoice`,
         mailLogs: "/superadmin/mail-logs",
+        compliance: "/superadmin/compliance",
         jobs: "/superadmin/jobs",
         jobRun: (jobId: string) => `/superadmin/jobs/${jobId}/run`,
         demoContent: "/superadmin/demo-content",
