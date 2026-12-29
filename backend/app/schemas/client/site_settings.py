@@ -1,4 +1,4 @@
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
@@ -85,16 +85,27 @@ class EmailSettingsOut(BaseModel):
 
 class SmsSettingsIn(BaseModel):
     enabled: bool = False
+    provider: Literal["twilio", "msg91"] = "twilio"
     account_sid: Optional[str] = Field(None, max_length=100)
     auth_token: Optional[str] = Field(None, max_length=500)
     verify_service_sid: Optional[str] = Field(None, max_length=100)
+    msg91_auth_key: Optional[str] = Field(None, max_length=500)
+    msg91_template_id: Optional[str] = Field(None, max_length=100)
+
+
+class SmsTestRequest(BaseModel):
+    phone: str = Field(pattern=r"^\+[1-9][0-9]{6,14}$")
+    sms: SmsSettingsIn
 
 
 class SmsSettingsOut(BaseModel):
     enabled: bool = False
+    provider: Literal["twilio", "msg91"] = "twilio"
     account_sid: Optional[str] = None
     auth_token_set: bool = False
     verify_service_sid: Optional[str] = None
+    msg91_auth_key_set: bool = False
+    msg91_template_id: Optional[str] = None
 
 
 # ─── Social Auth Settings (Google OAuth2) ────────────────────────────────────
@@ -131,6 +142,7 @@ class PublicSocialAuthProviderOut(BaseModel):
 class PublicSocialAuthConfigOut(BaseModel):
     """Social sign-in providers available for a storefront."""
     google: PublicSocialAuthProviderOut
+    phone_login_enabled: bool = False
 
 
 class SocialAuthSettingsOut(BaseModel):

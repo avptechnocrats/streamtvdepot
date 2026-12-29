@@ -27,6 +27,9 @@ export function UserRow({ user, onEdit, onDelete }: UserRowProps) {
             <Link href={`/admin/users/${user.id}`} className="flex-1 min-w-0 group" onClick={(e) => e.stopPropagation()}>
                 <p className="text-sm font-medium text-primary group-hover:underline truncate">{user.full_name}</p>
                 <p className="text-xs text-muted-foreground truncate mt-0.5">{user.email}</p>
+                <p className="md:hidden text-xs text-muted-foreground truncate mt-0.5">
+                    {user.phone ? `${user.phone} · ${user.is_phone_verified === undefined ? "Unknown" : user.is_phone_verified ? "Verified" : "Unverified"}` : "No phone"}
+                </p>
             </Link>
 
             {/* Country */}
@@ -44,6 +47,15 @@ export function UserRow({ user, onEdit, onDelete }: UserRowProps) {
                 <span className="text-xs text-muted-foreground">
                     {user.is_email_verified ? "Verified" : "Unverified"}
                 </span>
+            </div>
+
+            <div className="hidden md:block w-36 shrink-0 text-xs text-muted-foreground">
+                {user.phone ? (
+                    <>
+                        <p className="truncate" title={user.phone}>{user.phone}</p>
+                        <p>{user.is_phone_verified === undefined ? "Unknown" : user.is_phone_verified ? "Verified" : "Unverified"}</p>
+                    </>
+                ) : "—"}
             </div>
 
             {/* Active badge */}

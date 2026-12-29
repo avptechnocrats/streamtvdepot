@@ -165,6 +165,7 @@ export const ENDPOINTS = {
         themeSettings: "/admin/theme-settings",
         siteSettings: "/admin/site-settings",
         siteSettingsEmailTest: "/admin/site-settings/email/test",
+        siteSettingsSmsTest: "/admin/site-settings/sms/test",
         siteSettingsLogoPresign: "/admin/site-settings/logo/presign",
         platformIssuer: "/admin/site-settings/platform-issuer",
         paymentGateways: "/admin/payment-gateways",

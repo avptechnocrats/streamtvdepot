@@ -8,7 +8,7 @@ import json
 import logging
 import re
 import secrets
-from urllib.parse import quote, urlencode, urlsplit, urlunsplit
+from urllib.parse import urlencode, urlsplit, urlunsplit
 
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -42,6 +42,7 @@ from app.core.security import (
     allow_password_reset_request,
     verify_password,
 )
+from app.core.sms import phone_rate_limit as _phone_rate_limit, send_sms_otp
 from app.core.storage import get_s3_client
 from app.core.system_mail import get_client_footer_text, get_client_logo_url, send_system_email
 from app.models.auth.password_reset import PasswordResetToken, ResetUserType
@@ -116,26 +117,37 @@ async def _phone_available_for_user(db: AsyncSession, user: EndUser, phone: str)
     return result.scalar_one_or_none() is None
 
 
-def _twilio_settings(client: Client) -> tuple[str, str, str] | None:
+def _sms_settings(client: Client) -> tuple[str, str, str, str] | None:
     config = (client.site_config or {}).get("sms") or {}
+    if not config.get("enabled"):
+        return None
+    provider = config.get("provider", "twilio")
+    if provider == "msg91":
+        token = config.get("msg91_auth_key_encrypted")
+        template_id = config.get("msg91_template_id") or ""
+        if not token or not template_id:
+            return None
+        try:
+            return provider, "", decrypt_secret(token), template_id
+        except RuntimeError:
+            logger.exception("Unable to decrypt SMS credentials for tenant %s", client.id)
+            return None
+    if provider != "twilio":
+        return None
     account_sid = config.get("account_sid") or ""
     service_sid = config.get("verify_service_sid") or ""
     token = config.get("auth_token_encrypted")
-    if not config.get("enabled") or not token or not re.fullmatch(r"AC[0-9a-fA-F]{32}", account_sid) or not re.fullmatch(r"VA[0-9a-fA-F]{32}", service_sid):
+    if not token or not re.fullmatch(r"AC[0-9a-fA-F]{32}", account_sid) or not re.fullmatch(r"VA[0-9a-fA-F]{32}", service_sid):
         return None
     try:
-        return account_sid, decrypt_secret(token), service_sid
+        return provider, account_sid, decrypt_secret(token), service_sid
     except RuntimeError:
         logger.exception("Unable to decrypt SMS credentials for tenant %s", client.id)
         return None
 
 
-async def _phone_rate_limit(cache: Redis, key: str, limit: int, seconds: int) -> bool:
-    count = await cache.eval(
-        "local n = redis.call('INCR', KEYS[1]); if n == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end; return n",
-        1, key, seconds,
-    )
-    return int(count) <= limit
+def _sms_settings_match_pending(credentials: tuple[str, str, str, str] | None, pending: dict) -> bool:
+    return bool(credentials and credentials[0] == pending.get("provider", "twilio") and credentials[1] == pending.get("account_sid") and credentials[3] == pending.get("service_sid"))
 
 
 def _login_identifier_key(client_id: uuid.UUID, identifier: str) -> str:
@@ -155,7 +167,7 @@ def _login_phone(user: EndUser) -> str | None:
 
 
 async def _start_login_challenge(db: AsyncSession, cache: Redis, client: Client, user: EndUser | None, identifier: str, *, phone_login: bool) -> LoginChallengeResponse:
-    if phone_login and not _twilio_settings(client):
+    if phone_login and not _sms_settings(client):
         raise HTTPException(status_code=503, detail="Phone sign-in is unavailable.")
     key = _login_identifier_key(client.id, identifier)
     if not await _phone_rate_limit(cache, f"{key}:send", 3, 600) or not await _phone_rate_limit(cache, f"login-2fa:{client.id}:send", settings.LOGIN_2FA_TENANT_SEND_LIMIT_PER_HOUR, 3600):
@@ -178,7 +190,7 @@ async def _start_login_challenge(db: AsyncSession, cache: Redis, client: Client,
     if phone_login and not phone_required:
         raise HTTPException(status_code=403, detail="Phone number is not verified or unavailable. Sign in with email and verify it in your account.")
     phone = _login_phone(user) if phone_required else None
-    credentials = _twilio_settings(client) if phone_required else None
+    credentials = _sms_settings(client) if phone_required else None
     if phone_required and (not phone or not credentials):
         phone = None
         credentials = None
@@ -186,7 +198,7 @@ async def _start_login_challenge(db: AsyncSession, cache: Redis, client: Client,
     lock_key = None
     lock_token = None
     if phone and credentials:
-        digest = hmac.new(settings.SECRET_KEY.encode(), f"{credentials[0]}:{credentials[2]}:{phone}".encode(), hashlib.sha256).hexdigest()
+        digest = hmac.new(settings.SECRET_KEY.encode(), f"{credentials[0]}:{credentials[1]}:{credentials[3]}:{phone}".encode(), hashlib.sha256).hexdigest()
         lock_key = f"login-2fa:sms-lock:{digest}"
         lock_token = secrets.token_urlsafe(24)
         if not await cache.set(lock_key, lock_token, ex=90, nx=True):
@@ -198,29 +210,17 @@ async def _start_login_challenge(db: AsyncSession, cache: Redis, client: Client,
             await cache.eval("if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end; return 0", 1, lock_key, lock_token)
 
 
-async def _deliver_login_challenge(db: AsyncSession, cache: Redis, client: Client, user: EndUser, key: str, challenge_id: str, message: str, phone: str | None, credentials: tuple[str, str, str] | None, phone_required: bool, phone_login: bool) -> LoginChallengeResponse:
+async def _deliver_login_challenge(db: AsyncSession, cache: Redis, client: Client, user: EndUser, key: str, challenge_id: str, message: str, phone: str | None, credentials: tuple[str, str, str, str] | None, phone_required: bool, phone_login: bool) -> LoginChallengeResponse:
     otp = f"{secrets.randbelow(1_000_000):06d}"
     sms_sent = False
     if phone and credentials:
-        account_sid, token, service_sid = credentials
         try:
-            async with httpx.AsyncClient(timeout=10) as http:
-                previous = await http.post(
-                    f"https://verify.twilio.com/v2/Services/{service_sid}/Verifications/{quote(phone, safe='')}",
-                    auth=(account_sid, token), data={"Status": "canceled"},
-                )
-                if previous.status_code != 404:
-                    previous.raise_for_status()
-                response = await http.post(
-                    f"https://verify.twilio.com/v2/Services/{service_sid}/Verifications",
-                    auth=(account_sid, token), data={"To": phone, "Channel": "sms", "CustomCode": otp},
-                )
-                response.raise_for_status()
-                sms_sent = True
+            await send_sms_otp(credentials, phone, otp)
+            sms_sent = True
         except httpx.HTTPStatusError as error:
-            logger.warning("Twilio login verification request failed for tenant %s with status %s", client.id, error.response.status_code)
-        except httpx.HTTPError as error:
-            logger.warning("Twilio login verification request failed for tenant %s: %s", client.id, type(error).__name__)
+            logger.warning("%s login verification request failed for tenant %s with status %s", credentials[0], client.id, error.response.status_code)
+        except (httpx.HTTPError, ValueError) as error:
+            logger.warning("%s login verification request failed for tenant %s: %s", credentials[0], client.id, type(error).__name__)
 
     company_name = str((client.site_config or {}).get("site_title") or client.name or client.slug or "StreamTVDepot")
     recipient_name = user.full_name or "there"
@@ -673,7 +673,7 @@ async def send_phone_login_otp(payload: PhoneOtpRequest, db: AsyncSession = Depe
     client = await _phone_login_client(db, payload.client_slug)
     if not client:
         return LoginChallengeResponse(challenge_id=secrets.token_urlsafe(32), phone_required=True, message="If the account is eligible, a verification code will be sent. If the number is not verified, sign in with email and verify it in your account.")
-    if not _twilio_settings(client):
+    if not _sms_settings(client):
         raise HTTPException(status_code=503, detail="Phone sign-in is unavailable.")
     try:
         async with Redis.from_url(settings.REDIS_URL, socket_connect_timeout=2, socket_timeout=2, decode_responses=True) as cache:
@@ -704,7 +704,7 @@ async def send_phone_verification(
         return ResendVerificationResponse(message="Phone number is already verified.")
     client_result = await db.execute(select(Client).where(Client.id == current_user.client_id, Client.is_active.is_(True)))
     client = client_result.scalar_one_or_none()
-    credentials = _twilio_settings(client) if client else None
+    credentials = _sms_settings(client) if client else None
     if not credentials:
         raise HTTPException(status_code=503, detail="Phone verification is unavailable.")
     key = f"phone-enrollment:{current_user.client_id}:{current_user.id}"
@@ -718,21 +718,15 @@ async def send_phone_verification(
                 raise HTTPException(status_code=409, detail="This phone number is already associated with another account. Contact support.")
             if not await _phone_rate_limit(cache, f"{key}:send", 3, 600) or not await _phone_rate_limit(cache, f"login-2fa:{client.id}:send", settings.LOGIN_2FA_TENANT_SEND_LIMIT_PER_HOUR, 3600):
                 raise HTTPException(status_code=429, detail="Too many requests. Please try again later.")
-            account_sid, token, service_sid = credentials
             try:
-                async with httpx.AsyncClient(timeout=10) as http:
-                    response = await http.post(
-                        f"https://verify.twilio.com/v2/Services/{service_sid}/Verifications",
-                        auth=(account_sid, token), data={"To": phone, "Channel": "sms"},
-                    )
-                    response.raise_for_status()
+                await send_sms_otp(credentials, phone)
             except httpx.HTTPStatusError as error:
-                logger.warning("Twilio phone enrollment failed for tenant %s with status %s", client.id, error.response.status_code)
+                logger.warning("%s phone enrollment failed for tenant %s with status %s", credentials[0], client.id, error.response.status_code)
                 raise HTTPException(status_code=503, detail="Could not send the verification code. Please try again.")
-            except httpx.HTTPError as error:
-                logger.warning("Twilio phone enrollment failed for tenant %s: %s", client.id, type(error).__name__)
+            except (httpx.HTTPError, ValueError) as error:
+                logger.warning("%s phone enrollment failed for tenant %s: %s", credentials[0], client.id, type(error).__name__)
                 raise HTTPException(status_code=503, detail="Could not send the verification code. Please try again.")
-            pending = {"phone": phone, "account_sid": account_sid, "service_sid": service_sid,
+            pending = {"phone": phone, "provider": credentials[0], "account_sid": credentials[1], "service_sid": credentials[3],
                        "password_hash": hmac.new(settings.SECRET_KEY.encode(), current_user.hashed_password.encode(), hashlib.sha256).hexdigest()}
             await cache.set(f"{key}:pending", json.dumps(pending), ex=600)
     except (RedisError, OSError):
@@ -758,28 +752,38 @@ async def confirm_phone_verification(
             pending = json.loads(raw)
             client_result = await db.execute(select(Client).where(Client.id == current_user.client_id, Client.is_active.is_(True)))
             client = client_result.scalar_one_or_none()
-            credentials = _twilio_settings(client) if client else None
-            if not credentials or credentials[0] != pending["account_sid"] or credentials[2] != pending["service_sid"]:
+            credentials = _sms_settings(client) if client else None
+            if not _sms_settings_match_pending(credentials, pending):
                 raise invalid
-            account_sid, token, service_sid = credentials
+            assert credentials is not None
+            provider, account_sid, token, service_sid = credentials
             try:
                 async with httpx.AsyncClient(timeout=10) as http:
-                    response = await http.post(
-                        f"https://verify.twilio.com/v2/Services/{service_sid}/VerificationCheck",
-                        auth=(account_sid, token), data={"To": pending["phone"], "Code": payload.otp},
-                    )
+                    if provider == "msg91":
+                        response = await http.get(
+                            "https://control.msg91.com/api/v5/otp/verify", headers={"authkey": token},
+                            params={"mobile": pending["phone"].lstrip("+"), "otp": payload.otp},
+                        )
+                    else:
+                        response = await http.post(
+                            f"https://verify.twilio.com/v2/Services/{service_sid}/VerificationCheck",
+                            auth=(account_sid, token), data={"To": pending["phone"], "Code": payload.otp},
+                        )
                 if response.status_code == 429:
                     raise HTTPException(status_code=429, detail="Too many attempts. Please try again later.")
                 if response.status_code in (401, 403) or response.status_code >= 500:
                     raise HTTPException(status_code=503, detail="Phone verification is temporarily unavailable.")
-                if not response.is_success or response.json().get("status") != "approved":
+                body = response.json() if response.is_success else {}
+                if not isinstance(body, dict):
+                    raise ValueError("Invalid verification response")
+                if not response.is_success or (body.get("type") != "success" if provider == "msg91" else body.get("status") != "approved"):
                     raise invalid
             except (httpx.HTTPError, ValueError):
                 raise HTTPException(status_code=503, detail="Phone verification is temporarily unavailable.")
             locked_client = await db.execute(select(Client).where(Client.id == current_user.client_id).with_for_update().execution_options(populate_existing=True))
             client = locked_client.scalar_one_or_none()
-            credentials = _twilio_settings(client) if client and client.is_active else None
-            if not credentials or credentials[0] != pending["account_sid"] or credentials[2] != pending["service_sid"]:
+            credentials = _sms_settings(client) if client and client.is_active else None
+            if not _sms_settings_match_pending(credentials, pending):
                 raise invalid
             result = await db.execute(select(EndUser).where(
                 EndUser.id == current_user.id, EndUser.client_id == current_user.client_id,
@@ -795,6 +799,7 @@ async def confirm_phone_verification(
             user.is_phone_verified = True
             try:
                 await db.flush()
+                await db.refresh(user)
             except IntegrityError:
                 raise HTTPException(status_code=409, detail="This phone number is already verified for another account.")
             asset_map = await load_avatar_asset_map(db, client_id=user.client_id, users=[user])

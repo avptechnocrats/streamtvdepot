@@ -71,7 +71,9 @@ Password changes and resets invalidate all access tokens, refresh tokens, and ou
 
 #### End User Login Verification
 
-Client admins can enable Twilio Verify under **Settings > SMS Settings** using a Twilio Account SID, Auth Token, and Verify Service SID. In the Twilio Verify service settings, enable **Custom Verification Code** and configure six-digit SMS codes. The token is stored encrypted and is never returned by the settings API. Redis and the existing `DRM_FERNET_KEY` must be available to the backend.
+Client admins can use **Test SMS** before enabling sign-in. `POST /api/v1/admin/site-settings/sms/test` accepts `phone` in international format (for example, `+12025550123`) and the same `sms` object as the settings PUT. Specify `provider` as `twilio` or `msg91`. Omit a blank secret to reuse that provider's saved credential. Tests send a real, potentially billable SMS without saving the draft or creating a login challenge. A successful response means provider acceptance, not confirmed delivery. The limit is three attempts per tenant per ten minutes; testing requires Redis.
+
+Client admins can select Twilio or MSG91 under **Settings > SMS Settings**. For Twilio Verify, provide the Account SID, Auth Token, and Verify Service SID, enable **Custom Verification Code**, and configure six-digit SMS codes. For MSG91, provide an Auth Key and an OTP Template ID from the MSG91 OTP section; the template must contain `##OTP##`. Secrets are stored encrypted and are never returned by the settings API. Switching providers preserves the other provider's saved settings. Redis and the existing `DRM_FERNET_KEY` must be available to the backend.
 
 The account must be active and email-verified. Login sends one code to email and, when SMS is enabled and the account has a verified phone, sends the same code by SMS. Either delivery can be used to sign in. Password login requires the password and this code; phone login requires a unique verified phone number and this code, and is therefore single-factor authentication. Existing phone numbers are unverified until the user signs in with email and verifies ownership in their account. Changing a number clears its verified status.
 
@@ -93,7 +95,7 @@ Content-Type: application/json
 {"client_slug":"example", "phone":"+12025550123"}
 ```
 
-The response contains a `challenge_id` and a generic message. Codes are limited to three requests per identifier per ten minutes and, by default, 1,000 requests per tenant per hour. Set `LOGIN_2FA_TENANT_SEND_LIMIT_PER_HOUR` to adjust the tenant limit for expected traffic and SMS costs. Verification allows five attempts per challenge and ten per identifier per ten minutes. Challenges expire after ten minutes and can be used once. At least one delivery must be accepted; SMTP and Twilio acceptance do not guarantee final delivery.
+The response contains a `challenge_id` and a generic message. Codes are limited to three requests per identifier per ten minutes and, by default, 1,000 requests per tenant per hour. Set `LOGIN_2FA_TENANT_SEND_LIMIT_PER_HOUR` to adjust the tenant limit for expected traffic and SMS costs. Verification allows five attempts per challenge and ten per identifier per ten minutes. Challenges expire after ten minutes and can be used once. At least one delivery must be accepted; acceptance by SMTP or the SMS provider does not guarantee final delivery.
 
 Phone-login delivery is currently synchronous, so response timing can reveal whether a phone number belongs to an eligible account despite the generic message. Mitigate this before production rollout.
 

@@ -172,6 +172,7 @@ export default function UsersPage() {
                     <p className="flex-1 text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">Name / Email</p>
                     <p className="hidden md:block w-24 text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">Country</p>
                     <p className="hidden sm:block w-20 text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">Email</p>
+                    <p className="hidden md:block w-36 shrink-0 text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">Phone</p>
                     <p className="hidden sm:block w-14 text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">Status</p>
                     <p className="hidden lg:block w-24 text-[11px] font-semibold uppercase tracking-widest text-muted-foreground">Joined</p>
                     <div className="w-16 shrink-0" />

@@ -12,6 +12,7 @@ export function UserRowSkeleton() {
             </div>
             <Bone className="h-3 w-16 hidden md:block" />
             <Bone className="h-3 w-16 hidden sm:block" />
+            <Bone className="h-8 w-36 shrink-0 hidden md:block" />
             <Bone className="h-5 w-14 rounded-full hidden sm:block" />
             <Bone className="h-3 w-20 hidden lg:block" />
             <div className="flex gap-1 shrink-0">

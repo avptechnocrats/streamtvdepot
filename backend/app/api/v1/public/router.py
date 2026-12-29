@@ -694,6 +694,7 @@ async def get_public_social_auth_config(
     enabled = bool(google.get("enabled"))
 
     return PublicSocialAuthConfigOut(
+        phone_login_enabled=bool(((client.site_config or {}).get("sms") or {}).get("enabled")),
         google=PublicSocialAuthProviderOut(
             enabled=enabled,
             client_id=google.get("client_id") if enabled else None,
