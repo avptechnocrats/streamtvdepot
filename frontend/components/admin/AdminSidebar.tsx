@@ -4,6 +4,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect } from "react";
 import { useTheme } from "@/hooks/use-theme";
+import { useQuery } from "@tanstack/react-query";
+import { complianceTenants } from "@/lib/api";
 import {
     LayoutDashboard,
     Users,
@@ -16,6 +18,7 @@ import {
     Bell,
     Film,
     Activity,
+    ShieldCheck,
 } from "lucide-react";
 
 const NAV_GROUPS = [
@@ -45,6 +48,10 @@ const NAV_GROUPS = [
         ],
     },
     {
+        label: "Compliance",
+        items: [{ href: "/admin/compliance/deleted-accounts", label: "Deleted Accounts", icon: ShieldCheck, exact: false }],
+    },
+    {
         label: "System",
         items: [
             { href: "/admin/system/payment-gateways", label: "Payment Gateways", icon: CreditCard, exact: false },
@@ -57,6 +64,7 @@ const NAV_GROUPS = [
 
 export default function AdminSidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
     const pathname = usePathname();
+    const tenants = useQuery(complianceTenants);
     const { activeThemeId } = useTheme();
     const inactiveTextClass = activeThemeId === "gold-light" ? "text-[#232324fc]" : "text-[#afb3befc]";
 
@@ -92,7 +100,7 @@ export default function AdminSidebar({ open, onClose }: { open: boolean; onClose
                     [&::-webkit-scrollbar-thumb]:bg-muted-foreground/40
                     hover:[&::-webkit-scrollbar-thumb]:bg-muted-foreground/70"
                 >
-                    {NAV_GROUPS.map((group) => (
+                    {NAV_GROUPS.filter(group => group.label !== "Compliance" || tenants.data?.length).map((group) => (
                         <div key={group.label}>
                             <p className="px-3 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-widest text-muted-foreground">
                                 {group.label}

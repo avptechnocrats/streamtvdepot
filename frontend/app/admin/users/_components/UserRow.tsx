@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Pencil, Trash2, User2, CheckCircle2, XCircle } from "lucide-react";
+import { Pencil, Trash2, User2, CheckCircle2, XCircle, HelpCircle } from "lucide-react";
 import type { EndUserOut } from "@/lib/api";
 
 export interface UserRowProps {
@@ -9,6 +9,19 @@ export interface UserRowProps {
 }
 
 export function UserRow({ user, onEdit, onDelete }: UserRowProps) {
+    const verified = user.is_phone_verified;
+    const PhoneStatus = verified === undefined ? HelpCircle : verified ? CheckCircle2 : XCircle;
+    const phoneLabel = verified === undefined ? "Unknown" : verified ? "Verified" : "Unverified";
+    const phone = user.phone && (
+        <>
+            <span className="block truncate" title={user.phone}>{user.phone}</span>
+            <span className="mt-0.5 flex items-center gap-1">
+                <PhoneStatus size={14} aria-hidden="true" className={verified ? "text-emerald-400" : "text-muted-foreground"} />
+                {phoneLabel}
+            </span>
+        </>
+    );
+
     return (
         <div className="flex items-center gap-4 px-4 py-3 border-b border-border last:border-0 hover:bg-muted/20 transition-colors">
             {/* Avatar */}
@@ -27,8 +40,8 @@ export function UserRow({ user, onEdit, onDelete }: UserRowProps) {
             <Link href={`/admin/users/${user.id}`} className="flex-1 min-w-0 group" onClick={(e) => e.stopPropagation()}>
                 <p className="text-sm font-medium text-primary group-hover:underline truncate">{user.full_name}</p>
                 <p className="text-xs text-muted-foreground truncate mt-0.5">{user.email}</p>
-                <p className="md:hidden text-xs text-muted-foreground truncate mt-0.5">
-                    {user.phone ? `${user.phone} · ${user.is_phone_verified === undefined ? "Unknown" : user.is_phone_verified ? "Verified" : "Unverified"}` : "No phone"}
+                <p className="md:hidden text-xs text-muted-foreground mt-0.5">
+                    {phone || "No phone"}
                 </p>
             </Link>
 
@@ -50,12 +63,7 @@ export function UserRow({ user, onEdit, onDelete }: UserRowProps) {
             </div>
 
             <div className="hidden md:block w-36 shrink-0 text-xs text-muted-foreground">
-                {user.phone ? (
-                    <>
-                        <p className="truncate" title={user.phone}>{user.phone}</p>
-                        <p>{user.is_phone_verified === undefined ? "Unknown" : user.is_phone_verified ? "Verified" : "Unverified"}</p>
-                    </>
-                ) : "—"}
+                {phone || "—"}
             </div>
 
             {/* Active badge */}

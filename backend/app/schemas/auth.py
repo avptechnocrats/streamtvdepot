@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 from app.schemas.client.user import EndUserOut
@@ -103,11 +105,26 @@ class PhoneOtpVerifyRequest(PhoneOtpRequest):
     otp: str = Field(..., pattern=r"^[0-9]{6}$")
 
 
+class RemoveAccountRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=1024)
+    confirmation: Literal["DELETE"]
+
+
 class PhoneVerificationStartRequest(BaseModel):
     password: str = Field(..., min_length=1, max_length=1024)
+    phone: str = Field(..., pattern=r"^\+[1-9][0-9]{6,14}$")
 
 
-class PhoneVerificationConfirmRequest(BaseModel):
+class PhoneChallenge(BaseModel):
+    challenge_id: str = Field(..., min_length=43, max_length=43)
+
+
+class PhoneVerificationResponse(PhoneChallenge):
+    current_required: bool
+    message: str
+
+
+class PhoneVerificationConfirmRequest(PhoneChallenge):
     otp: str = Field(..., pattern=r"^[0-9]{6}$")
 
 

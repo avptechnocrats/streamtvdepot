@@ -10,6 +10,10 @@ class Settings(BaseSettings):
     APP_ENV: str = "development"
     DEBUG: bool = True
     API_V1_PREFIX: str = "/api/v1"
+    LEGAL_ARCHIVE_KEYS: List[str] = Field(default_factory=list, repr=False)
+    LEGAL_RETENTION_DAYS: Dict[str, int] = Field(default_factory=dict)
+    LEGAL_ARCHIVE_OPERATORS: Dict[str, List[str]] = Field(default_factory=dict)
+    LEGAL_ARCHIVE_PHONE_TENANTS: List[str] = Field(default_factory=list)
 
     # Database
     DATABASE_URL: str = "postgresql+asyncpg://streamtvdepot:xxxxxx@localhost:5432/streamtvdepot"
