@@ -47,6 +47,7 @@ class Client(Base, UUIDMixin, TimestampMixin):
         Enum(ClientStatus), default=ClientStatus.TRIAL, nullable=False
     )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    admin_access_blocked: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     # Stored after first successful Stripe payment to enable off-session auto-charge
     stripe_customer_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
     # Stored after first successful PayPal payment to enable off-session auto-charge via Vault API

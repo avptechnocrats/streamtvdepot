@@ -12,6 +12,7 @@ import { ENDPOINTS } from "../endpoints";
 export type ClientStatus = "trial" | "active" | "inactive" | "suspended";
 
 export interface ClientOut {
+    admin_access_blocked: boolean;
     id: string;
     name: string;
     slug: string;
@@ -103,6 +104,7 @@ export interface ClientCreatePayload {
 }
 
 export interface ClientUpdatePayload {
+    admin_access_blocked?: boolean;
     name?: string;
     email?: string;
     phone?: string | null;

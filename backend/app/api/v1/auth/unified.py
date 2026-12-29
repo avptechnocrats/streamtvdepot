@@ -19,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.dependencies import enforce_admin_access
 from app.core.email_templates import generate_professional_email_html
 from app.core.security import create_access_token, create_refresh_token, verify_password, hash_password, password_session_version, admin_password_reset_url, allow_password_reset_request
 from app.core.system_mail import send_system_email
@@ -110,6 +111,7 @@ async def unified_login(payload: LoginRequest, db: AsyncSession = Depends(get_db
         select(Client).where(Client.id == client_admin.client_id)
     )
     client = client_result.scalar_one_or_none()
+    enforce_admin_access(not client or client.admin_access_blocked)
 
     token_data = {
         "role": "client_admin",
