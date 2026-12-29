@@ -25,6 +25,7 @@ export interface PublicSiteSettings {
 }
 
 export interface SocialAuthConfigOut {
+    phone_login_enabled?: boolean;
     google: {
         enabled: boolean;
         client_id: string | null;

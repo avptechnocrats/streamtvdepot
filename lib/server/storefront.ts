@@ -4,7 +4,7 @@ import type { Category } from "@/lib/services/categories";
 import { HOME_CONTENT_ITEMS_PER_ROW, HOME_ROWS_PER_PAGE, type HomeContentsResponse } from "@/lib/services/home-contents";
 import type { LiveTvChannelOut } from "@/lib/services/live-tv";
 import type { PublicActiveMenus } from "@/lib/services/menus";
-import type { PublicSiteSettings } from "@/lib/services/site-settings";
+import type { PublicSiteSettings, SocialAuthConfigOut } from "@/lib/services/site-settings";
 import type { ThemeSettingsPayload } from "@/lib/services/theme-settings";
 import type { VideoOut } from "@/lib/services/videos";
 
@@ -14,7 +14,7 @@ const TIMEOUT_MS = 3000;
 const STREAMED_TIMEOUT_MS = 10_000;
 
 /** Returns null on any failure so the browser falls back to fetching the data itself. */
-async function fetchPublic<T>(path: string, params: Record<string, string> = {}, geoScoped = false, timeoutMs = TIMEOUT_MS): Promise<T | null> {
+async function fetchPublic<T>(path: string, params: Record<string, string> = {}, geoScoped = false, timeoutMs = TIMEOUT_MS, noStore = false): Promise<T | null> {
     // Outside the try block so Next.js can still detect dynamic rendering.
     const requestHeaders = await headers();
     const apiUrl = process.env.NEXT_PUBLIC_API_URL;
@@ -34,7 +34,7 @@ async function fetchPublic<T>(path: string, params: Record<string, string> = {},
             headers: upstreamHeaders,
             signal: AbortSignal.timeout(timeoutMs),
             // Never cache per-geo responses: the headers are caller-controlled and rights differ by country.
-            ...(Object.keys(upstreamHeaders).length
+            ...(noStore || Object.keys(upstreamHeaders).length
                 ? { cache: "no-store" as const }
                 : { next: { revalidate: REVALIDATE_SECONDS } }),
         });
@@ -42,6 +42,10 @@ async function fetchPublic<T>(path: string, params: Record<string, string> = {},
     } catch {
         return null;
     }
+}
+
+export function fetchLoginAuthConfig() {
+    return fetchPublic<SocialAuthConfigOut>("auth/config/social-auth", {}, false, TIMEOUT_MS, true);
 }
 
 export async function fetchStorefrontShell() {

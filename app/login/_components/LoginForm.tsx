@@ -11,11 +11,11 @@ import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/hooks/use-auth";
 import { userLogin, userResendVerification, userVerifyEmail, userSendPhoneOtp, userVerifyLoginChallenge, type LoginChallenge } from "@/lib/services/user-auth";
-import { fetchSocialAuthConfig } from "@/lib/services/site-settings";
+import type { SocialAuthConfigOut } from "@/lib/services/site-settings";
 import SiteLogo from "@/components/SiteLogo";
 import { useTenantName } from "@/hooks/use-tenant-name";
 
-export default function LoginForm() {
+export default function LoginForm({ initialSocialAuthConfig }: { initialSocialAuthConfig: SocialAuthConfigOut | null }) {
     const router = useRouter();
     const tenantName = useTenantName();
     const searchParams = useSearchParams();
@@ -37,27 +37,20 @@ export default function LoginForm() {
     const [verifying, setVerifying] = useState(false);
     const [resendNotice, setResendNotice] = useState<string | null>(null);
     const [resending, setResending] = useState(false);
-    const [googleEnabled, setGoogleEnabled] = useState(false);
-    const [oauthLoading, setOauthLoading] = useState(true);
+    const googleEnabled = initialSocialAuthConfig?.google?.enabled === true;
+    const phoneLoginEnabled = initialSocialAuthConfig?.phone_login_enabled === true;
     const [loginMode, setLoginMode] = useState<"email" | "phone">("email");
     const [phone, setPhone] = useState("");
     const [challenge, setChallenge] = useState<LoginChallenge | null>(null);
     const [loginOtp, setLoginOtp] = useState("");
 
-    useEffect(() => {
-        const loadOAuthConfig = async () => {
-            try {
-                const config = await fetchSocialAuthConfig();
-                setGoogleEnabled(config?.google?.enabled ?? false);
-            } catch (err) {
-                // Silently fail - just disable OAuth
-                setGoogleEnabled(false);
-            } finally {
-                setOauthLoading(false);
-            }
-        };
-        loadOAuthConfig();
-    }, []);
+    function selectLoginMode(mode: "email" | "phone") {
+        if (mode === loginMode) return;
+        setLoginMode(mode);
+        setChallenge(null);
+        setLoginOtp("");
+        setError(null);
+    }
 
     useEffect(() => {
         if (!authLoading && user && !loginRedirecting.current) {
@@ -65,7 +58,16 @@ export default function LoginForm() {
         }
     }, [authLoading, router, returnTo, user]);
 
-    if (authLoading || user) return null;
+    const phoneModeDisabled = !phoneLoginEnabled && loginMode === "phone";
+    if (phoneModeDisabled && !loading) selectLoginMode("email");
+    if (user) return null;
+    if (authLoading || phoneModeDisabled) {
+        return (
+            <div className="fixed inset-0 z-[100] flex items-center justify-center bg-background" role="status" aria-label="Loading sign in">
+                <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" aria-hidden="true" />
+            </div>
+        );
+    }
 
     async function handleSubmit(e: React.FormEvent) {
         e.preventDefault();
@@ -262,7 +264,7 @@ export default function LoginForm() {
                     </div>
 
                     {/* Google Login Button */}
-                    {!oauthLoading && googleEnabled && (
+                    {googleEnabled && (
                     <Button
                         type="button"
                         onClick={handleGoogleLogin}
@@ -301,16 +303,20 @@ export default function LoginForm() {
                     </Button>
                     )}
 
-                    <div className="mb-5 grid grid-cols-2 rounded-md border border-border p-1">
+                    {phoneLoginEnabled && <div className="mb-5 grid grid-cols-2 rounded-md border border-border p-1">
                         {(["email", "phone"] as const).map((mode) => (
-                            <button key={mode} type="button" disabled={loading || verifying} aria-pressed={loginMode === mode} onClick={() => { setLoginMode(mode); setChallenge(null); setLoginOtp(""); setError(null); }} className={`rounded px-3 py-2 text-sm font-medium ${loginMode === mode ? "bg-secondary text-foreground" : "text-muted-foreground"}`}>
+                            <button key={mode} type="button" disabled={loading || verifying} aria-pressed={loginMode === mode} onClick={() => selectLoginMode(mode)} className={`rounded px-3 py-2 text-sm font-medium ${loginMode === mode ? "bg-secondary text-foreground" : "text-muted-foreground"}`}>
                                 {mode === "email" ? "Email" : "Phone"}
                             </button>
                         ))}
-                    </div>
+                    </div>}
 
                     {challenge ? <form onSubmit={handleChallengeVerify} className="space-y-5">
-                        <p className="text-sm text-muted-foreground">{challenge.message}</p>
+                        <p className="text-sm text-muted-foreground">
+                            {loginMode === "phone"
+                                ? "If your phone number is registered and verified, you'll receive a sign-in code."
+                                : challenge.message}
+                        </p>
                         <div className="space-y-2">
                             <Label htmlFor="login-otp">Verification code</Label>
                             <Input id="login-otp" inputMode="numeric" autoComplete="one-time-code" value={loginOtp} onChange={(event) => setLoginOtp(event.target.value.replace(/\D/g, "").slice(0, 6))} maxLength={6} required className="h-12" />
