@@ -38,6 +38,8 @@ import {
     ShieldCheck,
     Timer,
     ChartNoAxesCombined,
+    BarChart3,
+    FileText,
     Handshake,
 } from "lucide-react";
 
@@ -47,20 +49,6 @@ const DASHBOARD_ITEM = {
     label: "Dashboard",
     icon: LayoutDashboard,
     exact: true,
-};
-
-const REPORTS_ITEM = {
-    href: "/admin/reports",
-    label: "Reports",
-    icon: ChartNoAxesCombined,
-    exact: true,
-};
-
-const CONTENT_ANALYTICS_ITEM = {
-    href: "/admin/reports/content-analytics",
-    label: "Content Analytics",
-    icon: ChartNoAxesCombined,
-    exact: false,
 };
 
 const NAV_GROUPS = [    
@@ -105,6 +93,14 @@ const NAV_GROUPS = [
             { href: "/admin/subscriptions", label: "Subscriptions", icon: BadgeCheck, exact: false },
             { href: "/admin/rent-ppv", label: "Rent & PPV", icon: Timer, exact: false },
             { href: "/admin/tickets", label: "Tickets", icon: MessageSquare, exact: false },
+        ],
+    },
+    {
+        label: "Stats & Reports",
+        icon: ChartNoAxesCombined,
+        items: [
+            { href: "/admin/reports/content-analytics", label: "Analytics", icon: BarChart3, exact: false },
+            { href: "/admin/reports", label: "Reports", icon: FileText, exact: true },
         ],
     },
     {
@@ -292,8 +288,6 @@ export default function ClientAdminSidebar({ open, onClose }: { open: boolean; o
                 >
                     {/* Dashboard - Independent Item */}
                     {canAccess(DASHBOARD_ITEM.href) && <NavLink {...DASHBOARD_ITEM} />}
-                    {canAccess(REPORTS_ITEM.href) && <NavLink {...REPORTS_ITEM} />}
-                    {canAccess(CONTENT_ANALYTICS_ITEM.href) && <NavLink {...CONTENT_ANALYTICS_ITEM} />}
 
                     {/* Grouped Navigation */}
                     {NAV_GROUPS.map((group) => {
