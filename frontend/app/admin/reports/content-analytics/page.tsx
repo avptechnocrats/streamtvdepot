@@ -22,6 +22,7 @@ import {
   type ChartConfig,
 } from "@/components/ui/chart";
 import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Select,
   SelectContent,
@@ -50,8 +51,26 @@ const labels: Record<Exclude<AnalyticsContentType, "all">, string> = {
   ppv_event: "PPV event",
 };
 const chartConfig = {
-  starts: { label: "Playback starts", color: "hsl(var(--primary))" },
+  starts: { label: "Playback starts", color: "#0284c7" },
 } satisfies ChartConfig;
+const metricStyles = {
+  sky: "border-sky-200 bg-sky-50/60 dark:border-sky-900 dark:bg-sky-950/30",
+  emerald: "border-emerald-200 bg-emerald-50/60 dark:border-emerald-900 dark:bg-emerald-950/30",
+  violet: "border-violet-200 bg-violet-50/60 dark:border-violet-900 dark:bg-violet-950/30",
+  rose: "border-rose-200 bg-rose-50/60 dark:border-rose-900 dark:bg-rose-950/30",
+};
+const metricIconStyles = {
+  sky: "bg-sky-100 text-sky-700 dark:bg-sky-900/60 dark:text-sky-300",
+  emerald: "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/60 dark:text-emerald-300",
+  violet: "bg-violet-100 text-violet-700 dark:bg-violet-900/60 dark:text-violet-300",
+  rose: "bg-rose-100 text-rose-700 dark:bg-rose-900/60 dark:text-rose-300",
+};
+const contentTypeStyles: Record<Exclude<AnalyticsContentType, "all">, string> = {
+  video: "bg-sky-100 text-sky-800 dark:bg-sky-900/60 dark:text-sky-200",
+  episode: "bg-violet-100 text-violet-800 dark:bg-violet-900/60 dark:text-violet-200",
+  live_stream: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200",
+  ppv_event: "bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200",
+};
 const hours = (seconds: number) =>
   `${(seconds / 3600).toLocaleString(undefined, { maximumFractionDigits: 1 })} h`;
 
@@ -60,19 +79,23 @@ function Metric({
   value,
   note,
   icon: Icon,
+  tone,
 }: {
   label: string;
   value: string;
   note: string;
   icon: React.ElementType;
+  tone: keyof typeof metricStyles;
 }) {
   return (
-    <div className="rounded-lg border border-border bg-card p-4">
+    <div className={`rounded-lg border p-4 ${metricStyles[tone]}`}>
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-semibold uppercase text-muted-foreground">
           {label}
         </span>
-        <Icon size={17} className="text-primary" />
+        <span className={`rounded-md p-2 ${metricIconStyles[tone]}`}>
+          <Icon size={17} />
+        </span>
       </div>
       <p className="mt-3 text-2xl font-display font-700">{value}</p>
       <p className="mt-1 text-xs text-muted-foreground">{note}</p>
@@ -187,7 +210,7 @@ export default function ContentAnalyticsPage() {
             variant="outline"
             size="sm"
             onClick={exportCsv}
-            disabled={!data?.total || exporting}
+            disabled={!data?.total || exporting || isFetching}
           >
             <Download size={15} />
             <span className="ml-2">
@@ -255,14 +278,83 @@ export default function ContentAnalyticsPage() {
           Export failed. Please try again.
         </p>
       )}
-      {isLoading ? (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {Array.from({ length: 4 }, (_, index) => (
-            <div
-              key={index}
-              className="h-28 animate-pulse rounded-lg border bg-card"
-            />
-          ))}
+      {isLoading || isFetching ? (
+        <div
+          role="status"
+          aria-label="Loading content analytics"
+          className="space-y-4 motion-reduce:[&_.animate-pulse]:animate-none"
+        >
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {(Object.keys(metricStyles) as Array<keyof typeof metricStyles>).map((tone) => (
+              <div key={tone} className={`rounded-lg border p-4 ${metricStyles[tone]}`}>
+                <div className="flex items-center justify-between">
+                  <Skeleton className="h-3 w-28" />
+                  <Skeleton className="h-8 w-8" />
+                </div>
+                <Skeleton className="mt-3 h-7 w-20" />
+                <Skeleton className="mt-2 h-3 w-36 max-w-full" />
+              </div>
+            ))}
+          </div>
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(240px,1fr)]">
+            <div className="rounded-lg border bg-card p-4">
+              <div className="flex items-center justify-between gap-4">
+                <Skeleton className="h-4 w-32" />
+                <Skeleton className="h-3 w-32" />
+              </div>
+              <div className="mt-4 flex h-[230px] gap-3" aria-hidden="true">
+                <div className="flex flex-col justify-between pb-5 pt-1">
+                  {Array.from({ length: 5 }, (_, index) => (
+                    <Skeleton key={index} className="h-3 w-5" />
+                  ))}
+                </div>
+                <div className="flex flex-1 flex-col justify-between pb-5 pt-2">
+                  {Array.from({ length: 5 }, (_, index) => (
+                    <div key={index} className="border-t border-border/70" />
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div className="rounded-lg border bg-card p-4">
+              <Skeleton className="h-4 w-24" />
+              <div className="mt-5 space-y-5">
+                {Array.from({ length: 5 }, (_, index) => (
+                  <div key={index} className="flex justify-between gap-4">
+                    <Skeleton className="h-4 w-32" />
+                    <Skeleton className="h-4 w-10" />
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div className="rounded-lg border bg-card">
+            <div className="flex items-center justify-between gap-4 border-b p-4">
+              <Skeleton className="h-4 w-40" />
+              <Skeleton className="h-3 w-16" />
+            </div>
+            <div className="space-y-4 p-4">
+              {Array.from({ length: 5 }, (_, index) => (
+                <div key={index} className="flex items-center gap-4">
+                  <Skeleton className="h-4 w-1/3" />
+                  <Skeleton className="h-4 flex-1" />
+                  <Skeleton className="h-4 flex-1" />
+                  <Skeleton className="hidden h-4 flex-1 sm:block" />
+                  <Skeleton className="hidden h-4 flex-1 sm:block" />
+                </div>
+              ))}
+            </div>
+            <div className="flex items-center justify-between border-t p-4">
+              <Skeleton className="h-3 w-20" />
+              <div className="flex gap-1">
+                <Skeleton className="h-10 w-10" />
+                <Skeleton className="h-10 w-10" />
+              </div>
+            </div>
+          </div>
+          <div className="rounded-lg border bg-card p-4">
+            <Skeleton className="h-4 w-36" />
+            <Skeleton className="mt-3 h-4 w-56 max-w-full" />
+          </div>
         </div>
       ) : isError || !data ? (
         <div
@@ -279,30 +371,37 @@ export default function ContentAnalyticsPage() {
               value={data.summary.starts.toLocaleString()}
               note="Sessions that started playing"
               icon={PlayCircle}
+              tone="sky"
             />
             <Metric
               label="Signed-in viewers"
               value={data.summary.signed_in_viewers.toLocaleString()}
               note="Unique authenticated accounts"
               icon={Users}
+              tone="emerald"
             />
             <Metric
               label="Watch time"
               value={hours(data.summary.watch_seconds)}
               note={`${data.summary.starts ? Math.round(data.summary.watch_seconds / data.summary.starts / 60).toLocaleString() : 0} min average per start`}
               icon={Clock3}
+              tone="violet"
             />
             <Metric
               label="Error sessions"
               value={data.summary.error_sessions.toLocaleString()}
               note={`${data.summary.startup_failures.toLocaleString()} failed before playback`}
               icon={AlertCircle}
+              tone="rose"
             />
           </div>
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(240px,1fr)]">
             <div className="rounded-lg border border-border bg-card p-4">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h2 className="text-sm font-semibold">Playback starts</h2>
+                <h2 className="flex items-center gap-2 text-sm font-semibold">
+                  <span className="h-2 w-2 rounded-full bg-sky-500" />
+                  Playback starts
+                </h2>
                 <span className="text-xs text-muted-foreground">
                   {data.period_start} to {data.period_end} UTC
                 </span>
@@ -347,7 +446,10 @@ export default function ContentAnalyticsPage() {
               )}
             </div>
             <div className="rounded-lg border border-border bg-card p-4">
-              <h2 className="text-sm font-semibold">Platforms</h2>
+              <h2 className="flex items-center gap-2 text-sm font-semibold">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                Platforms
+              </h2>
               <div className="mt-4 divide-y divide-border">
                 {data.platforms.length ? (
                   data.platforms.map((platform) => (
@@ -374,7 +476,7 @@ export default function ContentAnalyticsPage() {
                   <span className="text-muted-foreground">
                     VOD completion rate
                   </span>
-                  <span>
+                  <span className="font-medium text-emerald-700 dark:text-emerald-400">
                     {data.summary.vod_starts
                       ? `${Math.round((data.summary.completions * 100) / data.summary.vod_starts)}%`
                       : "—"}
@@ -382,7 +484,9 @@ export default function ContentAnalyticsPage() {
                 </div>
                 <div className="flex justify-between gap-3">
                   <span className="text-muted-foreground">Buffer events</span>
-                  <span>{data.summary.buffers.toLocaleString()}</span>
+                  <span className="font-medium text-amber-700 dark:text-amber-400">
+                    {data.summary.buffers.toLocaleString()}
+                  </span>
                 </div>
               </div>
               <div className="mt-5 border-t pt-4">
@@ -395,7 +499,10 @@ export default function ContentAnalyticsPage() {
           </div>
           <div className="rounded-lg border border-border bg-card">
             <div className="flex flex-wrap items-baseline justify-between gap-2 border-b p-4">
-              <h2 className="text-sm font-semibold">Content performance</h2>
+              <h2 className="flex items-center gap-2 text-sm font-semibold">
+                <span className="h-2 w-2 rounded-full bg-violet-500" />
+                Content performance
+              </h2>
               <span className="text-xs text-muted-foreground">
                 {data.total.toLocaleString()} titles
               </span>
@@ -422,8 +529,10 @@ export default function ContentAnalyticsPage() {
                       <TableCell className="min-w-[180px] font-medium">
                         {item.title}
                       </TableCell>
-                      <TableCell className="whitespace-nowrap text-muted-foreground">
-                        {labels[item.content_type]}
+                      <TableCell className="whitespace-nowrap">
+                        <span className={`inline-flex rounded-md px-2 py-1 text-xs font-medium ${contentTypeStyles[item.content_type]}`}>
+                          {labels[item.content_type]}
+                        </span>
                       </TableCell>
                       <TableCell className="text-right">
                         {item.starts.toLocaleString()}
@@ -492,7 +601,10 @@ export default function ContentAnalyticsPage() {
             </div>
           </div>
           <div className="rounded-lg border border-border bg-card p-4">
-            <h2 className="text-sm font-semibold">Audience by country</h2>
+            <h2 className="flex items-center gap-2 text-sm font-semibold">
+              <span className="h-2 w-2 rounded-full bg-amber-500" />
+              Audience by country
+            </h2>
             {data.countries.length ? (
               <div className="mt-3 flex flex-wrap gap-x-8 gap-y-2">
                 {data.countries.map((country) => (
