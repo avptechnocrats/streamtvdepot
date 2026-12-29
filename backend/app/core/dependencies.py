@@ -36,22 +36,33 @@ async def get_current_superadmin(
     return user
 
 
+def enforce_admin_access(blocked: bool) -> None:
+    if blocked:
+        raise HTTPException(status_code=403, detail="Tenant admin access is blocked. Contact platform support.")
+
+
 async def get_current_client_admin(
     credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme),
     db: AsyncSession = Depends(get_db),
 ):
     from app.models.client.user import ClientAdminUser
+    from app.models.superadmin.client import Client
 
     payload = decode_token(credentials.credentials)
     if not payload or payload.get("type") != "access" or payload.get("role") != "client_admin":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
 
     result = await db.execute(
-        select(ClientAdminUser).where(ClientAdminUser.id == uuid.UUID(payload["sub"]))
+        select(ClientAdminUser, Client.admin_access_blocked)
+        .join(Client, Client.id == ClientAdminUser.client_id)
+        .where(ClientAdminUser.id == uuid.UUID(payload["sub"]))
     )
-    user = result.scalar_one_or_none()
+    row = result.one_or_none()
+    user = row[0] if row else None
     if not user or not user.is_active or not session_version_matches(payload, user.hashed_password) or payload.get("client_id") != str(user.client_id):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    if row[1]:
+        raise HTTPException(status_code=403, detail={"code": "tenant_admin_blocked", "message": "Tenant admin access is blocked. Contact platform support."})
     if not user.is_email_verified:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

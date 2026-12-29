@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
-from app.core.dependencies import get_current_client_admin
+from app.core.dependencies import get_current_client_admin, get_current_client_admin_with_active_plan
 from app.core.episode_transcoding import LIBRARY_PROFILE, prepare_media_asset_transcode, process_episode_transcodes, reusable_episode_rendition
 from app.core.storage import get_s3_client as _get_s3_client, media_display_url
 from app.models.client.content import Category, Episode, MediaAsset, MediaAssetRendition, Series, Video
@@ -304,7 +304,7 @@ def _with_display_url(asset: MediaAsset, schema: "MediaAssetOut") -> "MediaAsset
 @router.post("/presign", response_model=PresignResponse)
 async def presign_upload(
     payload: PresignRequest,
-    admin=Depends(get_current_client_admin),
+    admin=Depends(get_current_client_admin_with_active_plan),
 ):
     """Return a presigned S3 PUT URL for direct browser-to-S3 upload."""
     if not settings.AWS_S3_BUCKET or not settings.AWS_ACCESS_KEY_ID or not settings.AWS_SECRET_ACCESS_KEY:
@@ -366,7 +366,7 @@ async def presign_upload(
 @router.post("/multipart/initiate", response_model=MultipartInitiateResponse)
 async def multipart_initiate_upload(
     payload: MultipartInitiateRequest,
-    admin=Depends(get_current_client_admin),
+    admin=Depends(get_current_client_admin_with_active_plan),
 ):
     """Create an S3 multipart upload session for large media files."""
     if not settings.AWS_S3_BUCKET or not settings.AWS_ACCESS_KEY_ID or not settings.AWS_SECRET_ACCESS_KEY:
@@ -441,7 +441,7 @@ async def multipart_initiate_upload(
 @router.post("/multipart/presign-part", response_model=MultipartPresignPartResponse)
 async def multipart_presign_part(
     payload: MultipartPresignPartRequest,
-    admin=Depends(get_current_client_admin),
+    admin=Depends(get_current_client_admin_with_active_plan),
 ):
     """Return a presigned upload_part URL for a specific multipart chunk."""
     if not _is_valid_admin_s3_key(admin=admin, s3_key=payload.s3_key):
@@ -474,7 +474,7 @@ async def multipart_presign_part(
 @router.post("/multipart/complete", status_code=status.HTTP_204_NO_CONTENT)
 async def multipart_complete_upload(
     payload: MultipartCompleteRequest,
-    admin=Depends(get_current_client_admin),
+    admin=Depends(get_current_client_admin_with_active_plan),
 ):
     """Complete an S3 multipart upload after all parts are uploaded."""
     if not _is_valid_admin_s3_key(admin=admin, s3_key=payload.s3_key):
@@ -550,7 +550,7 @@ async def confirm_upload(
     payload: ConfirmUploadRequest,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
-    admin=Depends(get_current_client_admin),
+    admin=Depends(get_current_client_admin_with_active_plan),
 ):
     """Record a completed S3 upload as a MediaAsset."""
     # Verify the s3_key belongs to this client.
@@ -640,7 +640,7 @@ async def reconcile_upload(
     payload: ReconcileUploadRequest,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
-    admin=Depends(get_current_client_admin),
+    admin=Depends(get_current_client_admin_with_active_plan),
 ):
     """
     Recover a media asset when S3 upload completed but /confirm was missed.
@@ -920,7 +920,7 @@ async def retry_asset_transcode(
     asset_id: uuid.UUID,
     background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
-    admin=Depends(get_current_client_admin),
+    admin=Depends(get_current_client_admin_with_active_plan),
 ):
     asset = await db.scalar(select(MediaAsset).where(
         MediaAsset.id == asset_id, MediaAsset.client_id == admin._client_id,

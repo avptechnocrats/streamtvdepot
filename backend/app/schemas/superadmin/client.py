@@ -44,6 +44,7 @@ class ClientUpdate(BaseModel):
     timezone: str | None = None
     status: ClientStatus | None = None
     is_active: bool | None = None
+    admin_access_blocked: bool | None = None
     theme_config: dict[str, Any] | None = None
 
 
@@ -60,6 +61,7 @@ class ClientOut(BaseModel):
     timezone: str
     status: ClientStatus
     is_active: bool
+    admin_access_blocked: bool
     theme_config: dict[str, Any] | None
     created_at: datetime
     updated_at: datetime

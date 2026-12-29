@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
+from app.core.dependencies import enforce_admin_access
 from app.core.demo_provision import provision_demo_content
 from app.core.security import (
     create_access_token,
@@ -240,6 +241,7 @@ async def verify_client_signup_email(token: str, db: AsyncSession = Depends(get_
     if not client:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Client not found.")
 
+    enforce_admin_access(client.admin_access_blocked)
     if user.is_email_verified:
         trial_assigned = await ensure_trial_subscription(user.client_id, db)
         message = (

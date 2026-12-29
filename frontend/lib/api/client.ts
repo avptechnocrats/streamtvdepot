@@ -136,6 +136,12 @@ apiClient.interceptors.response.use(
     (response) => response,
     async (error: AxiosError) => {
         const originalRequest = error.config as FailedRequest | undefined;
+        const denial = error.response?.data as { detail?: { code?: string } } | undefined;
+        if (error.response?.status === 403 && denial?.detail?.code === "tenant_admin_blocked") {
+            clearTokens();
+            redirectToLogin();
+            return Promise.reject(error);
+        }
 
         const tenantPlanMessage = extractTenantPlanInactiveMessage(error);
         if (tenantPlanMessage) {

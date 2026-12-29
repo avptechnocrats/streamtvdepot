@@ -22,7 +22,8 @@ def _parse_iso_datetime(value: str | None) -> datetime | None:
     if not value:
         return None
     try:
-        return datetime.fromisoformat(value)
+        parsed = datetime.fromisoformat(value)
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
     except ValueError:
         return None
 
@@ -34,8 +35,13 @@ def has_active_client_saas_subscription(subscription: ClientSubscription | None)
     if subscription.status not in _ENTITLED_STATUSES:
         return False
 
+    now = datetime.now(timezone.utc)
+    if subscription.status in (SubscriptionStatus.PAST_DUE, SubscriptionStatus.GRACE_PERIOD):
+        grace_end = _parse_iso_datetime(subscription.grace_period_ends_at)
+        return grace_end is not None and now < grace_end
+
     expires_at = _parse_iso_datetime(subscription.expires_at)
-    if expires_at and expires_at <= datetime.now(timezone.utc):
+    if expires_at and expires_at <= now:
         return False
 
     return True

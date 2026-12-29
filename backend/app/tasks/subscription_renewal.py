@@ -98,6 +98,8 @@ def _should_process_renewal(sub: ClientSubscription, now: datetime) -> bool:
     expires_at = _parse_iso(sub.expires_at)
     if not expires_at:
         return False
+    if sub.plan and sub.plan.is_trial:
+        return expires_at <= now
     _, window_end = _renewal_due_window(now)
     return expires_at <= window_end
 
@@ -475,7 +477,7 @@ async def _process_one_renewal(
 
     # ── No stored PM: create pending invoice + enter past_due/grace_period ───
     new_status = SubscriptionStatus.PAST_DUE if sub.auto_renew else SubscriptionStatus.GRACE_PERIOD
-    grace_ends = now + timedelta(days=GRACE_PERIOD_DAYS)
+    grace_ends = period_start + timedelta(days=GRACE_PERIOD_DAYS)
 
     # Preserve the current service window while the customer is in the grace period.
     # Product access remains available until grace_period_ends_at, but the past_due

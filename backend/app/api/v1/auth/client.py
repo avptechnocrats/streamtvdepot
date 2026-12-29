@@ -3,7 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.dependencies import get_current_client_admin
+from app.core.dependencies import enforce_admin_access, get_current_client_admin
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -54,6 +54,7 @@ async def client_admin_login(payload: LoginRequest, db: AsyncSession = Depends(g
 
     client_result = await db.execute(select(Client).where(Client.id == user.client_id))
     client = client_result.scalar_one_or_none()
+    enforce_admin_access(not client or client.admin_access_blocked)
     token_data = {"role": "client_admin", "client_id": str(user.client_id), "client_slug": client.slug if client else "", "full_name": user.full_name or "", "session_version": password_session_version(user.hashed_password)}
     return TokenResponse(
         access_token=create_access_token(str(user.id), token_data),
@@ -84,6 +85,7 @@ async def client_admin_refresh(payload: RefreshRequest, db: AsyncSession = Depen
 
     client_result = await db.execute(select(Client).where(Client.id == user.client_id))
     client = client_result.scalar_one_or_none()
+    enforce_admin_access(not client or client.admin_access_blocked)
     token_data = {"role": "client_admin", "client_id": str(user.client_id), "client_slug": client.slug if client else "", "session_version": password_session_version(user.hashed_password)}
     return TokenResponse(
         access_token=create_access_token(str(user.id), token_data),

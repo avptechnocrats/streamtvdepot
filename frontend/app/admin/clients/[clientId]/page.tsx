@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import {
     ArrowLeft, Globe, Mail, Phone, Building2, CalendarDays,
-    Ban, ShieldCheck, Trash2, RefreshCw, Loader2,
+    Ban, ShieldCheck, Trash2, RefreshCw, Loader2, Lock, Unlock,
     AlertTriangle, ExternalLink, Clock,
     CreditCard, ReceiptText, History, Smartphone, Activity,
 } from "lucide-react";
@@ -15,6 +15,8 @@ import {
 import { useToast } from "@/hooks/use-toast";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
+
+type ClientAction = "suspend" | "reinstate" | "delete" | "block" | "unblock";
 
 function fmt(iso: string | null | undefined) {
     if (!iso) return "—";
@@ -101,7 +103,7 @@ export default function ClientDetailPage() {
     const [billingLoading, setBL] = useState(false);
     const [error, setError]       = useState<string | null>(null);
     const [actionBusy, setBusy]   = useState<string | null>(null);
-    const [confirm, setConfirm]   = useState<"suspend" | "reinstate" | "delete" | null>(null);
+    const [confirm, setConfirm]   = useState<ClientAction | null>(null);
 
     const planById = useMemo(() => Object.fromEntries(plans.map((p) => [p.id, p])), [plans]);
     const isSuspended = client?.status === "suspended";
@@ -138,7 +140,7 @@ export default function ClientDetailPage() {
             .finally(() => setBL(false));
     }, [tab, clientId, billing.length]);
 
-    async function runAction(action: "suspend" | "reinstate" | "delete") {
+    async function runAction(action: ClientAction) {
         if (!clientId) return;
         setBusy(action);
         setConfirm(null);
@@ -147,6 +149,14 @@ export default function ClientDetailPage() {
                 await deleteClient(clientId);
                 toast({ description: "Client deleted.", duration: 3000 });
                 router.push("/admin/clients");
+                return;
+            }
+            if (action === "block" || action === "unblock") {
+                const blocked = action === "block";
+                const updated = await updateClient(clientId, { admin_access_blocked: blocked });
+                if (updated.admin_access_blocked !== blocked) throw new Error("Admin access change was not applied.");
+                setClient(updated);
+                toast({ description: blocked ? "Tenant admin access blocked." : "Tenant admin access unblocked.", duration: 3000 });
                 return;
             }
             const updated = await updateClient(clientId,
@@ -284,7 +294,18 @@ export default function ClientDetailPage() {
 
     return (
         <div className="p-6 space-y-6">
-            {confirm && (
+            {confirm === "block" || confirm === "unblock" ? (
+                <ConfirmDialog
+                    title={confirm === "block" ? "Block admin access?" : "Unblock admin access?"}
+                    detail={confirm === "block"
+                        ? `All administrators for ${client?.name} will lose dashboard and billing access on their next request. Viewer access and subscriptions will not change.`
+                        : `Remove the admin block for ${client?.name}. Individual user restrictions and subscription limits still apply.`}
+                    confirmLabel={confirm === "block" ? "Block access" : "Unblock access"}
+                    destructive={confirm === "block"}
+                    onConfirm={() => runAction(confirm)}
+                    onCancel={() => setConfirm(null)}
+                />
+            ) : confirm && (
                 <ConfirmDialog
                     title={confirm === "delete" ? "Delete client?" : confirm === "suspend" ? "Suspend client?" : "Reinstate client?"}
                     detail={
@@ -312,14 +333,22 @@ export default function ClientDetailPage() {
                         <span className="text-muted-foreground/40 text-sm">/</span>
                         <h1 className="text-xl font-bold text-foreground truncate">{client.name}</h1>
                         <StatusBadge status={client.status} isActive={client.is_active} />
+                        {client.admin_access_blocked && <span className="text-xs font-semibold text-destructive">Admin access blocked</span>}
                     </>)}
                 </div>
 
                 {client && (
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2">
                         <button onClick={load} disabled={loading} title="Refresh"
                             className="inline-flex items-center justify-center h-8 w-8 rounded-lg border border-border text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50">
                             <RefreshCw size={13} className={loading ? "animate-spin" : ""} />
+                        </button>
+                        <button onClick={() => setConfirm(client.admin_access_blocked ? "unblock" : "block")}
+                            disabled={actionBusy !== null || loading}
+                            className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-border text-xs font-semibold hover:bg-muted disabled:opacity-50">
+                            {actionBusy === "block" || actionBusy === "unblock" ? <Loader2 size={13} className="animate-spin" />
+                                : client.admin_access_blocked ? <Unlock size={13} /> : <Lock size={13} />}
+                            {client.admin_access_blocked ? "Unblock admin access" : "Block admin access"}
                         </button>
                         {isSuspended ? (
                             <button onClick={() => setConfirm("reinstate")} disabled={actionBusy !== null}

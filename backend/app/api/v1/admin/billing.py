@@ -302,7 +302,8 @@ async def get_client_billing_licensing(
                 )
 
                 grace_period_ends_at = _parse_iso(current_subscription.grace_period_ends_at)
-                expected_grace_end = pending_billing.created_at + timedelta(days=_GRACE_PERIOD_DAYS)
+                period_start = _parse_iso(pending_billing.billing_period_start) or pending_billing.created_at
+                expected_grace_end = period_start + timedelta(days=_GRACE_PERIOD_DAYS)
                 if grace_period_ends_at is None or grace_period_ends_at < expected_grace_end:
                     current_subscription.grace_period_ends_at = expected_grace_end.isoformat()
                     await db.commit()
