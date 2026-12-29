@@ -1,23 +1,22 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ActivityIndicator, Image, ImageBackground, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { useIsFocused } from "@react-navigation/native";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import MaterialCommunityIcons from "react-native-vector-icons/MaterialCommunityIcons";
-import Video from "react-native-video";
+import { PlaybackView, PlayerFrame } from "@/components/content/PlaybackView";
 import { BackTitleHeader } from "@/components/common/BackTitleHeader";
 import { PrimaryButton } from "@/components/common/PrimaryButton";
 import { Screen } from "@/components/common/Screen";
 import { LiveTvGuide } from "@/components/content/LiveTvGuide";
 import { usePlayGate } from "@/hooks/usePlayGate";
-import { useFullscreenOrientation } from "@/hooks/useFullscreenOrientation";
 import { RootStackParamList } from "@/navigation/types";
 import { getLiveTvChannel, listLiveTvChannels, LiveTvChannelOut } from "@/services/contentService";
 import { colors } from "@/theme/colors";
+import { PlaybackMetrics } from "@/services/playbackMetrics";
 
 type Props = NativeStackScreenProps<RootStackParamList, "LiveTvChannel">;
 
-const LIVE_CONTROLS_STYLES = { hidePrevious: true, hideNext: true };
 
 function sanitizeImageUrl(value: unknown): string | null {
   if (typeof value !== "string") return null;
@@ -59,13 +58,13 @@ function ChannelRail({ title, channels, onOpen }: { title: string; channels: Liv
 
 export function LiveTvChannelScreen({ route, navigation }: Props) {
   const { channelId } = route.params;
-  const fullscreenOrientation = useFullscreenOrientation();
   const { width } = useWindowDimensions();
   const isFocused = useIsFocused();
   const [playRequested, setPlayRequested] = useState(false);
   const [playbackError, setPlaybackError] = useState(false);
   const [buffering, setBuffering] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
+  const metricsRef = useRef<PlaybackMetrics | null>(null);
 
   const { data: channel, isLoading, isError, refetch } = useQuery({
     queryKey: ["live-tv-channel", channelId],
@@ -96,6 +95,15 @@ export function LiveTvChannelScreen({ route, navigation }: Props) {
   const canPlay = channel?.access_type === "free" || playRequested;
   const canAttemptPlayback = Boolean(videoSource) && !channel?.managed_playback
     && (channel?.source === "external" || channel?.stream_status === "live" || channel?.is_live);
+  useEffect(() => {
+    if (!canPlay || !canAttemptPlayback || playbackError || !isFocused) return;
+    const metrics = new PlaybackMetrics(channelId, "live_stream");
+    metricsRef.current = metrics;
+    return () => {
+      metrics.close();
+      if (metricsRef.current === metrics) metricsRef.current = null;
+    };
+  }, [channelId, canPlay, canAttemptPlayback, playbackError, isFocused]);
   const openChannel = (id: string) => navigation.push("LiveTvChannel", { channelId: id });
 
   return (
@@ -110,17 +118,12 @@ export function LiveTvChannelScreen({ route, navigation }: Props) {
         </View>
       ) : (
         <>
-          <View style={[styles.player, { width }]}>
+          <PlayerFrame style={[styles.player, { width }]}>
             {canPlay && canAttemptPlayback && !playbackError && isFocused ? (
-              <>
-                <Video source={videoSource} style={StyleSheet.absoluteFill} resizeMode="contain" controls playInBackground={false} playWhenInactive={false}
-                  controlsStyles={LIVE_CONTROLS_STYLES}
-                  fullscreenOrientation="landscape" fullscreenAutorotate={false} {...fullscreenOrientation}
-                  onBuffer={({ isBuffering }) => setBuffering(isBuffering)}
-                  onPlaybackStateChanged={({ isPlaying: playing }) => setIsPlaying(playing)}
-                  onError={() => { setBuffering(false); setIsPlaying(false); setPlaybackError(true); }} />
-                {buffering ? <View pointerEvents="none" style={styles.buffering}><ActivityIndicator color={colors.primary} /></View> : null}
-              </>
+                <PlaybackView title={channel.title} live buffering={buffering} source={videoSource} playInBackground={false} playWhenInactive={false}
+                  onBuffer={({ isBuffering }) => { setBuffering(isBuffering); if (isBuffering) metricsRef.current?.wait(); }}
+                  onPlaybackStateChanged={({ isPlaying: playing }) => { setIsPlaying(playing); if (playing) metricsRef.current?.play(); else metricsRef.current?.pause(); }}
+                  onError={() => { metricsRef.current?.error(); setBuffering(false); setIsPlaying(false); setPlaybackError(true); }} />
             ) : (
               <ImageBackground source={poster ? { uri: poster } : undefined} style={styles.playerPlaceholder} imageStyle={styles.poster}>
                 <View style={styles.playerShade}>
@@ -140,7 +143,7 @@ export function LiveTvChannelScreen({ route, navigation }: Props) {
                 </View>
               </ImageBackground>
             )}
-          </View>
+          </PlayerFrame>
 
           <View style={styles.info}>
             <View style={styles.badges}>
@@ -176,7 +179,6 @@ const styles = StyleSheet.create({
   playerShade: { flex: 1, alignItems: "center", justifyContent: "center", gap: 10, padding: 16, backgroundColor: "rgba(0,0,0,0.5)" },
   playerMessage: { color: colors.textPrimary, textAlign: "center", fontSize: 14, fontWeight: "600" },
   retry: { color: colors.primaryStrong, fontSize: 14, fontWeight: "700" },
-  buffering: { ...StyleSheet.absoluteFillObject, alignItems: "center", justifyContent: "center" },
   info: { paddingTop: 20, gap: 12 },
   badges: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
   liveBadgeInline: { overflow: "hidden", color: "#fff", backgroundColor: "#c92837", paddingHorizontal: 7, paddingVertical: 3, borderRadius: 3, fontSize: 10, fontWeight: "800" },

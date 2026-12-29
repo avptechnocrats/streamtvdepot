@@ -27,7 +27,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Platform, StyleSheet, Text, View } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import Video, { DRMType } from "react-native-video";
+import { DRMType } from "react-native-video";
 import type {
   OnBandwidthUpdateData,
   OnBufferData,
@@ -39,8 +39,9 @@ import type {
   VideoRef,
 } from "react-native-video";
 import { usePlaybackProgress } from "@/hooks/usePlaybackProgress";
-import { useFullscreenOrientation } from "@/hooks/useFullscreenOrientation";
+import { PlaybackView, PlayerFrame } from "./PlaybackView";
 import { createPlaybackSession, PlaybackAnalytics } from "@/services/analyticsService";
+import { PlaybackMetrics, type AnalyticsContentType } from "@/services/playbackMetrics";
 import { fetchDrmConfig, PlaybackSource } from "@/services/playbackService";
 import { usePlayerStore } from "@/store/playerStore";
 import { colors } from "@/theme/colors";
@@ -48,7 +49,9 @@ import { colors } from "@/theme/colors";
 // ─── Props ────────────────────────────────────────────────────────────────────
 
 interface OttVideoPlayerProps {
+  title: string;
   contentId: string;
+  analyticsType?: AnalyticsContentType | null;
   source: PlaybackSource;
   /** Resume offset in seconds. Server progress takes precedence if higher. */
   startPositionSeconds?: number;
@@ -64,10 +67,10 @@ const LOCAL_KEY = (id: string) => `sv:progress:${id}`;
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
-export function OttVideoPlayer({ contentId, source, startPositionSeconds = 0, onPlaybackEnd }: OttVideoPlayerProps) {
-  const fullscreenOrientation = useFullscreenOrientation();
+export function OttVideoPlayer({ title, contentId, source, startPositionSeconds = 0, onPlaybackEnd, analyticsType = "video" }: OttVideoPlayerProps) {
   const videoRef = useRef<VideoRef | null>(null);
   const analyticsRef = useRef<PlaybackAnalytics | null>(null);
+  const metricsRef = useRef<PlaybackMetrics | null>(null);
   const hasSoughtRef = useRef(false);
   const lastSyncAtRef = useRef(0);
   const lastProgressUpdateAtRef = useRef(0);
@@ -88,6 +91,16 @@ export function OttVideoPlayer({ contentId, source, startPositionSeconds = 0, on
 
   const serverPositionSeconds = progressQuery.data?.position_seconds ?? 0;
   const resumeSeconds = Math.max(startPositionSeconds, serverPositionSeconds);
+
+  useEffect(() => {
+    if (!analyticsType) return;
+    const metrics = new PlaybackMetrics(contentId, analyticsType);
+    metricsRef.current = metrics;
+    return () => {
+      metrics.close();
+      if (metricsRef.current === metrics) metricsRef.current = null;
+    };
+  }, [contentId, analyticsType]);
 
   // ── Analytics session ──────────────────────────────────────────────────────
   useEffect(() => {
@@ -162,6 +175,7 @@ export function OttVideoPlayer({ contentId, source, startPositionSeconds = 0, on
   }
 
   function onProgress(data: OnProgressData): void {
+    metricsRef.current?.progress(data.currentTime, data.seekableDuration);
     const posMs = data.currentTime * 1000;
     const durMs = data.seekableDuration * 1000;
 
@@ -191,6 +205,7 @@ export function OttVideoPlayer({ contentId, source, startPositionSeconds = 0, on
   }
 
   function onBuffer(data: OnBufferData): void {
+    if (data.isBuffering) metricsRef.current?.wait();
     setIsBuffering(data.isBuffering);
     analyticsRef.current?.onBuffer(data.isBuffering);
   }
@@ -204,6 +219,7 @@ export function OttVideoPlayer({ contentId, source, startPositionSeconds = 0, on
   }
 
   function onEnd(): void {
+    metricsRef.current?.end();
     analyticsRef.current?.onEnd();
     syncMutation
       .mutateAsync({
@@ -215,6 +231,7 @@ export function OttVideoPlayer({ contentId, source, startPositionSeconds = 0, on
   }
 
   function onError(err: OnVideoErrorData): void {
+    metricsRef.current?.error();
     const code = String(err.error.errorCode ?? (err.error as { domain?: string }).domain ?? "UNKNOWN");
     const msg = (err.error as { localizedDescription?: string }).localizedDescription
       ?? err.error.errorString
@@ -224,6 +241,8 @@ export function OttVideoPlayer({ contentId, source, startPositionSeconds = 0, on
   }
 
   function onPlaybackStateChanged(data: OnPlaybackStateChangedData): void {
+    if (data.isPlaying) metricsRef.current?.play();
+    else metricsRef.current?.pause();
     analyticsRef.current?.onPlayStateChange(data.isPlaying);
   }
 
@@ -291,26 +310,15 @@ export function OttVideoPlayer({ contentId, source, startPositionSeconds = 0, on
   }
 
   return (
-    <View style={styles.container}>
-      {isBuffering ? (
-        <View style={styles.bufferOverlay} pointerEvents="none">
-          <ActivityIndicator size="large" color={colors.primary} />
-        </View>
-      ) : null}
-
-      <Video
-        key={playerKey}
-        ref={(node) => {
-          videoRef.current = node;
-        }}
+    <PlayerFrame style={styles.container}>
+      <PlaybackView
+        key={`${contentId}:${playerKey}`}
+        title={title}
+        live={analyticsType === "ppv_event"}
+        buffering={isBuffering}
+        playerRef={videoRef}
         source={videoSource}
-        style={styles.video}
-        resizeMode="contain"
-        controls
-        fullscreenOrientation="landscape"
-        fullscreenAutorotate={false}
-        {...fullscreenOrientation}
-        progressUpdateInterval={2000}
+        progressUpdateInterval={500}
         onLoad={onLoad}
         onProgress={onProgress}
         onBuffer={onBuffer}
@@ -320,7 +328,7 @@ export function OttVideoPlayer({ contentId, source, startPositionSeconds = 0, on
         onError={onError}
         onPlaybackStateChanged={onPlaybackStateChanged}
       />
-    </View>
+    </PlayerFrame>
   );
 }
 
@@ -329,21 +337,9 @@ export function OttVideoPlayer({ contentId, source, startPositionSeconds = 0, on
 const styles = StyleSheet.create({
   container: {
     marginTop: 16,
-    borderRadius: 14,
+    borderRadius: 6,
     overflow: "hidden",
     backgroundColor: "#000",
-  },
-  video: {
-    width: "100%",
-    aspectRatio: 16 / 9,
-    backgroundColor: "#000",
-  },
-  bufferOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(0,0,0,0.65)",
-    zIndex: 10,
   },
   stateWrap: {
     alignItems: "center",

@@ -13,16 +13,16 @@ import { normalizePhone, validateEmail, validateFullName, validatePassword } fro
 
 type Props = NativeStackScreenProps<AuthStackParamList, "Signup">;
 
-export function SignupScreen({ navigation }: Props) {
+export function SignupScreen({ navigation, route }: Props) {
   const [fullName, setFullName] = useState("");
-  const [email, setEmail] = useState("");
+  const [email, setEmail] = useState(route.params?.verificationEmail ?? "");
   const [password, setPassword] = useState("");
   const [phone, setPhone] = useState("");
   const [otp, setOtp] = useState("");
-  const [pendingVerification, setPendingVerification] = useState(false);
+  const [pendingVerification, setPendingVerification] = useState(Boolean(route.params?.verificationEmail));
   const [verifying, setVerifying] = useState(false);
   const [resending, setResending] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(route.params?.notice ?? null);
   const [signupError, setSignupError] = useState<string | null>(null);
   const [otpError, setOtpError] = useState<string | undefined>();
   const [errors, setErrors] = useState<{ fullName?: string; email?: string; password?: string; phone?: string }>({});

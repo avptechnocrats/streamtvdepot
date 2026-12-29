@@ -7,6 +7,8 @@ import MaterialCommunityIcons from "react-native-vector-icons/MaterialCommunityI
 import { BackTitleHeader } from "@/components/common/BackTitleHeader";
 import { Screen } from "@/components/common/Screen";
 import { OttVideoPlayer } from "@/components/content/OttVideoPlayer";
+import { PlayerFrame } from "@/components/content/PlaybackView";
+import { usePlayerStore } from "@/store/playerStore";
 import { usePlayGate } from "@/hooks/usePlayGate";
 import { RootStackParamList } from "@/navigation/types";
 import { authorizeSeriesEpisode, fetchSeriesDetails, fetchSeriesEpisodes, SeriesEpisode } from "@/services/seriesService";
@@ -117,10 +119,22 @@ export function SeriesDetailsScreen({ route, navigation }: Props) {
     handlePlay();
   };
 
+  const playNextEpisode = () => {
+    if (!playback || !navigation.isFocused() || !usePlayerStore.getState().settings.autoplayNext || isAuthorizing || isCheckingAccess) return;
+    const current = playback.episode;
+    const next = episodes.filter(candidate => candidate.has_media && (
+      candidate.season_number > current.season_number ||
+      (candidate.season_number === current.season_number && candidate.episode_number > current.episode_number)
+    )).sort((left, right) => left.season_number - right.season_number || left.episode_number - right.episode_number)[0];
+    if (!next) return;
+    setSelectedSeason(next.season_number);
+    startEpisode(next);
+  };
+
   return (
     <Screen contentStyle={styles.screenContent}>
       {playback ? (
-        <View style={styles.playerSection}>
+        <PlayerFrame style={styles.playerSection}>
           <View style={styles.playerHeader}>
             <Pressable onPress={() => navigation.goBack()} style={styles.headerIcon} accessibilityRole="button" accessibilityLabel="Back">
               <MaterialCommunityIcons name="arrow-left" size={23} color={colors.textPrimary} />
@@ -130,8 +144,8 @@ export function SeriesDetailsScreen({ route, navigation }: Props) {
               <MaterialCommunityIcons name="close" size={23} color={colors.textPrimary} />
             </Pressable>
           </View>
-          <OttVideoPlayer contentId={playback.episode.id} source={playback.source} />
-        </View>
+          <OttVideoPlayer key={playback.episode.id} title={playback.episode.title} contentId={playback.episode.id} analyticsType="episode" source={playback.source} onPlaybackEnd={playNextEpisode} />
+        </PlayerFrame>
       ) : (
         <SeriesHero imageUri={image}>
             <View style={styles.heroTopBar}>

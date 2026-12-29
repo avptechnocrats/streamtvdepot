@@ -1,6 +1,6 @@
 export type AuthStackParamList = {
   Login: undefined;
-  Signup: undefined;
+  Signup: { verificationEmail: string; notice: string } | undefined;
   ForgotPassword: undefined;
   ResetPassword: undefined;
 };
@@ -27,6 +27,9 @@ export type RootStackParamList = {
   Downloads: undefined;
   Transactions: undefined;
   Subscriptions: undefined;
+  AccountDetails: undefined;
+  RemoveAccount: undefined;
+  PlaybackSettings: undefined;
   Security: undefined;
   Help: undefined;
   PpvEvents: undefined;

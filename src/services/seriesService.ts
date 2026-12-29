@@ -1,6 +1,7 @@
 import { publicApiClient } from "@/api/client";
 import { useAuthStore } from "@/store/authStore";
 import { ContentItem, HomeRow } from "@/types/models";
+import type { HomeRowsPage } from "@/services/homeService";
 
 export interface SeriesOut {
   id: string;
@@ -35,6 +36,8 @@ export interface SeriesEpisode {
 
 interface SeriesRowsResponse {
   rows: Array<Omit<HomeRow, "items"> & { items: SeriesOut[] }>;
+  page: number;
+  has_more: boolean;
 }
 
 function mapSeries(series: SeriesOut): ContentItem {
@@ -84,11 +87,19 @@ export async function authorizeSeriesEpisode(seriesId: string, episodeId: string
   return data.stream_url;
 }
 
-export async function fetchSeriesCategoryRows(): Promise<HomeRow[]> {
+export async function fetchSeriesCategoryRowsPage(page = 1, pageSize = 3): Promise<HomeRowsPage> {
   const { data } = await publicApiClient.get<SeriesRowsResponse>("/home-contents", {
-    params: { content_type: "series", page: 1, page_size: 10, items_per_row: 12 },
+    params: { content_type: "series", page, page_size: pageSize, items_per_row: 12 },
   });
-  return (data.rows ?? [])
-    .filter((row) => row.content_type === "series")
-    .map((row) => ({ ...row, items: row.items.map(mapSeries) }));
+  return {
+    rows: (data.rows ?? [])
+      .filter((row) => row.content_type === "series")
+      .map((row) => ({ ...row, items: row.items.map(mapSeries) })),
+    page: data.page ?? page,
+    hasMore: data.has_more === true,
+  };
+}
+
+export async function fetchSeriesCategoryRows(): Promise<HomeRow[]> {
+  return (await fetchSeriesCategoryRowsPage(1, 10)).rows;
 }

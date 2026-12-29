@@ -1,5 +1,5 @@
-import { Dispatch, SetStateAction, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, FlatList, Image, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
+import { Dispatch, ReactNode, SetStateAction, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Alert, FlatList, Image, Pressable, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import MaterialCommunityIcons from "react-native-vector-icons/MaterialCommunityIcons";
 import { useIsFocused, useNavigation, useScrollToTop } from "@react-navigation/native";
@@ -14,7 +14,7 @@ import { useHomeRows } from "@/hooks/useHomeRows";
 import { usePlayerStore } from "@/store/playerStore";
 import { RootStackParamList } from "@/navigation/types";
 import { fetchContentDetails, fetchFeaturedMovieRail, fetchFeaturedVideos, fetchHomeMovieRail, listLiveTvChannels, LiveTvChannelOut } from "@/services/contentService";
-import { fetchSeries, fetchSeriesCategoryRows } from "@/services/seriesService";
+import { fetchSeries } from "@/services/seriesService";
 import { colors } from "@/theme/colors";
 import { ContentItem } from "@/types/models";
 import { dedupeContentItems, prefetchContentImages } from "@/utils/contentList";
@@ -55,29 +55,37 @@ function getLiveChannelImage(channel: LiveTvChannelOut) {
 export function HomeScreen({ activeFilter, setActiveFilter }: HomeScreenProps) {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const isFocused = useIsFocused();
-  const { width, height: screenHeight } = useWindowDimensions();
+  const { width } = useWindowDimensions();
   const [activeSlide, setActiveSlide] = useState(0);
   const [heroVisible, setHeroVisible] = useState(true);
-  const screenScrollRef = useRef<ScrollView>(null);
+  const screenScrollRef = useRef<FlatList<ReactNode>>(null);
+  const loadingMore = useRef(false);
+  const [paginationVersion, setPaginationVersion] = useState(0);
   const heroListRef = useRef<FlatList<ContentItem> | null>(null);
-  const heroContainerY = useRef(0);
-  const heroListLayout = useRef({ y: 0, height: 0 });
-  const heroPosition = useRef({ y: 0, height: 0 });
-  const screenScrollY = useRef(0);
   const lastPlayedContentId = usePlayerStore((state) => state.lastPlayedContentId);
   const lastPositionSecondsByContentId = usePlayerStore((state) => state.lastPositionSecondsByContentId);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const showHomeContent = activeFilter === null;
+  const showHomeRows = showHomeContent || activeFilter === "sports";
+  const showMovieRails = showHomeContent || activeFilter === "movies";
+  const canContinueWatching = showHomeContent && Boolean(lastPlayedContentId)
+    && (lastPositionSecondsByContentId[lastPlayedContentId as string] ?? 0) > 0;
   useScrollToTop(screenScrollRef);
-  const { data: homeRows = [], isLoading: homeLoading, refetch: refetchHomeRows } = useHomeRows({ contentType: "video" });
-  const { data: movieRows = [], isLoading: moviesLoading, refetch: refetchMovieRows } = useHomeRows({
+  const homePagination = useHomeRows({
+    contentType: "video",
+    enabled: showHomeRows,
+  });
+  const { data: homeRows, isLoading: homeLoading, refetch: refetchHomeRows } = homePagination;
+  const moviePagination = useHomeRows({
     contentType: "movie",
     enabled: activeFilter === "movies",
   });
-  const { data: seriesCategoryRows = [], isLoading: seriesRowsLoading, refetch: refetchSeriesCategoryRows } = useQuery({
-    queryKey: ["home-series-category-rows"],
-    queryFn: fetchSeriesCategoryRows,
+  const { data: movieRows, isLoading: moviesLoading, refetch: refetchMovieRows } = moviePagination;
+  const seriesPagination = useHomeRows({
+    contentType: "series",
     enabled: activeFilter === "series",
   });
+  const { data: seriesCategoryRows, isLoading: seriesRowsLoading, refetch: refetchSeriesCategoryRows } = seriesPagination;
   const { data: seriesCatalog = [], isLoading: seriesCatalogLoading, refetch: refetchSeriesCatalog } = useQuery({
     queryKey: ["home-series-catalog"],
     queryFn: () => fetchSeries("latest"),
@@ -91,32 +99,37 @@ export function HomeScreen({ activeFilter, setActiveFilter }: HomeScreenProps) {
   const { data: continueWatchingItem, isLoading: continueWatchingLoading, refetch: refetchContinueWatching } = useQuery({
     queryKey: ["continue-watching-content", lastPlayedContentId],
     queryFn: () => fetchContentDetails(lastPlayedContentId as string),
-    enabled: Boolean(lastPlayedContentId),
+    enabled: canContinueWatching,
     staleTime: 60_000,
   });
   const { data: featuredVideos = [], isLoading: featuredLoading, refetch: refetchFeaturedVideos } = useQuery({
     queryKey: ["home-featured-videos"],
     queryFn: fetchFeaturedVideos,
+    enabled: showHomeContent,
     staleTime: 5 * 60 * 1000,
   });
   const { data: liveChannels = [], isLoading: liveChannelsLoading, refetch: refetchLiveChannels } = useQuery({
     queryKey: ["home-live-tv-channels"],
     queryFn: () => listLiveTvChannels(),
+    enabled: showHomeContent,
     staleTime: 5 * 60 * 1000,
   });
   const { data: topTenMovies = [], isLoading: topTenLoading, refetch: refetchTopTenMovies } = useQuery({
     queryKey: ["home-top-ten-movies"],
     queryFn: () => fetchHomeMovieRail("rating"),
+    enabled: showMovieRails,
     staleTime: 60_000,
   });
   const { data: newReleases = [], isLoading: newReleasesLoading, refetch: refetchNewReleases } = useQuery({
     queryKey: ["home-new-releases"],
     queryFn: () => fetchHomeMovieRail("latest"),
+    enabled: showMovieRails,
     staleTime: 60_000,
   });
   const { data: featuredMovies = [], isLoading: featuredMoviesLoading, refetch: refetchFeaturedMovies } = useQuery({
     queryKey: ["home-featured-movies"],
     queryFn: fetchFeaturedMovieRail,
+    enabled: showMovieRails,
     staleTime: 60_000,
   });
 
@@ -126,13 +139,26 @@ export function HomeScreen({ activeFilter, setActiveFilter }: HomeScreenProps) {
     if (activeFilter === "sports") return homeRows.filter((row) => rowMatchesSports(row.category_name, row.content_type));
     return homeRows;
   }, [activeFilter, homeRows, movieRows, seriesCategoryRows]);
+  const rowPagination = activeFilter === "movies" ? moviePagination
+    : activeFilter === "series" ? seriesPagination : homePagination;
+  const loadMoreRows = useCallback(() => {
+    if (loadingMore.current || isRefreshing || rowPagination.isFetching || !rowPagination.hasNextPage) return;
+    loadingMore.current = true;
+    void rowPagination.fetchNextPage().catch(() => undefined).finally(() => {
+      loadingMore.current = false;
+      setPaginationVersion(version => version + 1);
+    });
+  }, [isRefreshing, rowPagination.isFetching, rowPagination.hasNextPage, rowPagination.fetchNextPage]);
+  useEffect(() => {
+    if (activeFilter === "sports" && !visibleRows.length && !rowPagination.isFetchNextPageError) loadMoreRows();
+  }, [activeFilter, visibleRows.length, rowPagination.isFetchNextPageError, loadMoreRows, paginationVersion]);
 
   const rowsLoading = ((activeFilter === null || activeFilter === "sports") && homeLoading)
     || (activeFilter === "movies" && moviesLoading)
     || (activeFilter === "series" && seriesRowsLoading);
-  const isLoading = rowsLoading
-    || (activeFilter === null && featuredLoading)
-    || (activeFilter === "series" && seriesCatalogLoading);
+  const isLoading = showHomeContent
+    ? featuredLoading || (featuredVideos.length === 0 && homeLoading)
+    : rowsLoading || (activeFilter === "series" && seriesCatalogLoading);
 
   const topRatedSeries = useMemo(() => seriesCatalog
     .filter((item) => item.rating != null)
@@ -165,45 +191,48 @@ export function HomeScreen({ activeFilter, setActiveFilter }: HomeScreenProps) {
     heroListRef.current?.scrollToIndex({ index: nextIndex, animated: true });
   };
 
-  const updateHeroVisibility = (scrollY: number) => {
-    screenScrollY.current = scrollY;
-    const { y, height } = heroPosition.current;
-    const visibleHeight = Math.max(0, Math.min(y + height, scrollY + screenHeight) - Math.max(y, scrollY));
-    const visible = height > 0 && visibleHeight >= height * 0.7;
-    setHeroVisible((current) => current === visible ? current : visible);
-  };
-
   const handleRefresh = async () => {
     setIsRefreshing(true);
     try {
-      await Promise.allSettled([
-        refetchHomeRows(),
-        refetchMovieRows(),
-        refetchSeriesCategoryRows(),
-        refetchSeriesCatalog(),
-        refetchSeriesSpotlight(),
-        refetchContinueWatching(),
-        refetchFeaturedVideos(),
-        refetchLiveChannels(),
-        refetchTopTenMovies(),
-        refetchNewReleases(),
-        refetchFeaturedMovies(),
-      ]);
+      const refreshes: Promise<unknown>[] = [];
+      if (showHomeRows) refreshes.push(refetchHomeRows());
+      if (activeFilter === "movies") refreshes.push(refetchMovieRows());
+      if (activeFilter === "series") {
+        refreshes.push(refetchSeriesCategoryRows(), refetchSeriesCatalog(), refetchSeriesSpotlight());
+      }
+      if (showHomeContent) refreshes.push(refetchFeaturedVideos(), refetchLiveChannels());
+      if (canContinueWatching) refreshes.push(refetchContinueWatching());
+      if (showMovieRails) refreshes.push(refetchTopTenMovies(), refetchNewReleases(), refetchFeaturedMovies());
+      await Promise.allSettled(refreshes);
     } finally {
       setIsRefreshing(false);
     }
   };
 
   return (
-    <Screen scrollRef={screenScrollRef} onScrollYChange={updateHeroVisibility} refreshing={isRefreshing} onRefresh={handleRefresh}>
-      <View style={styles.headerRow}>
+    <Screen
+      virtualListRef={screenScrollRef}
+      onVisibleKeysChange={keys => setHeroVisible(keys.includes("hero"))}
+      onEndReached={() => {
+        if (!rowPagination.isFetchNextPageError) loadMoreRows();
+      }}
+      listFooter={rowPagination.isFetchingNextPage ? <ContentRailSkeleton title="Categories" />
+        : rowPagination.isFetchNextPageError ? (
+          <Pressable onPress={loadMoreRows} accessibilityRole="button" style={styles.emptyWrap}>
+            <Text style={styles.emptyText}>Couldn't load more categories. Retry</Text>
+          </Pressable>
+        ) : null}
+      refreshing={isRefreshing}
+      onRefresh={handleRefresh}
+    >
+      <View key="header" style={styles.headerRow}>
         <BrandLogo showTitle={false} size="small" />
         <Pressable style={styles.bellButton} onPress={() => Alert.alert("Notifications", "Notifications will be available soon.")} accessibilityRole="button" accessibilityLabel="Notifications">
           <MaterialCommunityIcons name="bell-outline" size={22} color={colors.textPrimary} />
         </Pressable>
       </View>
 
-      <View style={styles.filterRow}>
+      <View key="filters" style={styles.filterRow}>
         {FILTERS.map((filter) => {
           const isSelected = filter.key === "home" ? activeFilter === null : activeFilter === filter.key;
           return (
@@ -238,18 +267,13 @@ export function HomeScreen({ activeFilter, setActiveFilter }: HomeScreenProps) {
       </View>
 
       {isLoading ? (
-        <View style={styles.heroContainer}>
+        <View key="hero" style={styles.heroContainer}>
           <HeroBannerSkeleton />
         </View>
       ) : null}
 
       {!isLoading && featuredItems.length ? (
-        <View style={styles.heroContainer} onLayout={(event) => {
-          heroContainerY.current = event.nativeEvent.layout.y;
-          const { y, height } = heroListLayout.current;
-          heroPosition.current = { y: heroContainerY.current + y, height };
-          updateHeroVisibility(screenScrollY.current);
-        }}>
+        <View key="hero" style={styles.heroContainer}>
           <FlatList
             ref={(ref) => {
               heroListRef.current = ref;
@@ -269,12 +293,6 @@ export function HomeScreen({ activeFilter, setActiveFilter }: HomeScreenProps) {
               const offsetX = event.nativeEvent.contentOffset.x;
               const nextIndex = Math.round(offsetX / width);
               setActiveSlide(nextIndex);
-            }}
-            onLayout={(event) => {
-              heroListLayout.current = event.nativeEvent.layout;
-              const { y, height } = heroListLayout.current;
-              heroPosition.current = { y: heroContainerY.current + y, height };
-              updateHeroVisibility(screenScrollY.current);
             }}
             renderItem={({ item, index }) => (
               <View style={{ width }}>
@@ -301,9 +319,9 @@ export function HomeScreen({ activeFilter, setActiveFilter }: HomeScreenProps) {
         </View>
       ) : null}
 
-      {activeFilter === null && liveChannelsLoading ? <ContentRailSkeleton title="Live TV Channels" variant="square" /> : null}
+      {activeFilter === null && liveChannelsLoading ? <ContentRailSkeleton key="live-tv" title="Live TV Channels" variant="square" /> : null}
       {activeFilter === null && !liveChannelsLoading && liveChannels.some((channel) => channel.is_active !== false) ? (
-        <View style={styles.liveChannelsSection}>
+        <View key="live-tv" style={styles.liveChannelsSection}>
           <View style={styles.liveChannelsHeader}>
             <View style={styles.liveChannelsHeading}>
               <MaterialCommunityIcons name="radio" size={18} color={colors.primary} />
@@ -313,8 +331,16 @@ export function HomeScreen({ activeFilter, setActiveFilter }: HomeScreenProps) {
               <Text style={styles.viewAllLabel}>View All</Text>
             </Pressable>
           </View>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.liveChannelsList}>
-            {liveChannels.filter((channel) => channel.is_active !== false).map((channel) => {
+          <FlatList
+            horizontal
+            data={liveChannels.filter(channel => channel.is_active !== false)}
+            keyExtractor={channel => channel.id}
+            initialNumToRender={3}
+            maxToRenderPerBatch={2}
+            windowSize={3}
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.liveChannelsList}
+            renderItem={({ item: channel }) => {
               const image = getLiveChannelImage(channel);
               return (
                 <Pressable
@@ -332,23 +358,24 @@ export function HomeScreen({ activeFilter, setActiveFilter }: HomeScreenProps) {
                   {channel.is_live ? <Text style={styles.liveBadge}>LIVE</Text> : null}
                 </Pressable>
               );
-            })}
-          </ScrollView>
+            }}
+          />
         </View>
       ) : null}
 
-      {(activeFilter === null || activeFilter === "movies") && topTenLoading ? <ContentRailSkeleton title="Top 10 Movies of the Month" /> : null}
+      {(activeFilter === null || activeFilter === "movies") && topTenLoading ? <ContentRailSkeleton key="top-movies" title="Top 10 Movies of the Month" /> : null}
       {(activeFilter === null || activeFilter === "movies") && !topTenLoading && topTenMovies.length > 0 ? (
         <ContentRail
+          key="top-movies"
           title="Top 10 Movies of the Month"
           items={topTenMovies}
           ranked
           onOpen={(item) => navigation.navigate("ContentDetails", { contentId: item.id })}
         />
       ) : null}
-      {activeFilter === null && lastPlayedContentId && (lastPositionSecondsByContentId[lastPlayedContentId] ?? 0) > 0 && continueWatchingLoading ? <ContentRailSkeleton title="Continue Watching" variant="landscape" /> : null}
+      {activeFilter === null && lastPlayedContentId && (lastPositionSecondsByContentId[lastPlayedContentId] ?? 0) > 0 && continueWatchingLoading ? <ContentRailSkeleton key="continue-watching" title="Continue Watching" variant="landscape" /> : null}
       {activeFilter === null && continueWatchingItem && (lastPositionSecondsByContentId[continueWatchingItem.id] ?? 0) > 0 ? (
-        <View style={styles.continueSection}>
+        <View key="continue-watching" style={styles.continueSection}>
           <Text style={styles.sectionTitle}>Continue Watching</Text>
           <Pressable
             style={styles.continueCard}
@@ -374,18 +401,20 @@ export function HomeScreen({ activeFilter, setActiveFilter }: HomeScreenProps) {
           </Pressable>
         </View>
       ) : null}
-      {(activeFilter === null || activeFilter === "movies") && newReleasesLoading ? <ContentRailSkeleton title="New Releases" /> : null}
+      {(activeFilter === null || activeFilter === "movies") && newReleasesLoading ? <ContentRailSkeleton key="new-releases" title="New Releases" /> : null}
       {(activeFilter === null || activeFilter === "movies") && !newReleasesLoading && newReleases.length > 0 ? (
         <ContentRail
+          key="new-releases"
           title="New Releases"
           items={newReleases}
           onOpen={(item) => navigation.navigate("ContentDetails", { contentId: item.id })}
         />
       ) : null}
 
-      {(activeFilter === null || activeFilter === "movies") && featuredMoviesLoading ? <ContentRailSkeleton title="Featured Movies" variant="wider-landscape" /> : null}
+      {(activeFilter === null || activeFilter === "movies") && featuredMoviesLoading ? <ContentRailSkeleton key="featured-movies" title="Featured Movies" variant="wider-landscape" /> : null}
       {(activeFilter === null || activeFilter === "movies") && !featuredMoviesLoading && featuredMovies.length > 0 ? (
         <ContentRail
+          key="featured-movies"
           title="Featured Movies"
           items={featuredMovies}
           variant="wider-landscape"
@@ -393,19 +422,19 @@ export function HomeScreen({ activeFilter, setActiveFilter }: HomeScreenProps) {
         />
       ) : null}
 
-      {activeFilter === "series" && seriesCatalogLoading ? <ContentRailSkeleton title="Top Rated Series" /> : null}
+      {activeFilter === "series" && seriesCatalogLoading ? <ContentRailSkeleton key="top-series" title="Top Rated Series" /> : null}
       {activeFilter === "series" && !seriesCatalogLoading && topRatedSeries.length > 1 ? (
-        <ContentRail title="Top Rated Series" items={topRatedSeries} ranked onOpen={(item) => navigation.navigate("SeriesDetails", { seriesId: item.id })} />
+        <ContentRail key="top-series" title="Top Rated Series" items={topRatedSeries} ranked onOpen={(item) => navigation.navigate("SeriesDetails", { seriesId: item.id })} />
       ) : null}
-      {activeFilter === "series" && seriesCatalogLoading ? <ContentRailSkeleton title="Recently Added" variant="landscape" /> : null}
+      {activeFilter === "series" && seriesCatalogLoading ? <ContentRailSkeleton key="recent-series" title="Recently Added" variant="landscape" /> : null}
       {activeFilter === "series" && !seriesCatalogLoading && seriesCatalog.length > 0 ? (
-        <ContentRail title="Recently Added" items={seriesCatalog.slice(0, 10)} variant="landscape" onOpen={(item) => navigation.navigate("SeriesDetails", { seriesId: item.id })} />
+        <ContentRail key="recent-series" title="Recently Added" items={seriesCatalog.slice(0, 10)} variant="landscape" onOpen={(item) => navigation.navigate("SeriesDetails", { seriesId: item.id })} />
       ) : null}
 
-      {rowsLoading ? <ContentRailSkeleton title="Categories" /> : null}
+      {rowsLoading ? <ContentRailSkeleton key="categories-loading" title="Categories" /> : null}
       {!rowsLoading && visibleRows.map((row) => (
         <ContentRail
-          key={`${row.content_type}:${row.category_id}`}
+          key={`category:${row.content_type}:${row.category_id}`}
           title={row.category_name}
           items={row.items}
           variant={activeFilter === "series" ? row.thumbnail_view === "portrait" ? "portrait" : row.thumbnail_view === "wider_landscape" ? "wider-landscape" : "landscape" : undefined}
@@ -415,13 +444,13 @@ export function HomeScreen({ activeFilter, setActiveFilter }: HomeScreenProps) {
         />
       ))}
 
-      {activeFilter === "series" && seriesCatalogLoading ? <ContentRailSkeleton title="All Series" /> : null}
+      {activeFilter === "series" && seriesCatalogLoading ? <ContentRailSkeleton key="all-series" title="All Series" /> : null}
       {activeFilter === "series" && !seriesCatalogLoading && seriesCatalog.length > 0 ? (
-        <ContentRail title="All Series" items={seriesCatalog} onOpen={(item) => navigation.navigate("SeriesDetails", { seriesId: item.id })} />
+        <ContentRail key="all-series" title="All Series" items={seriesCatalog} onOpen={(item) => navigation.navigate("SeriesDetails", { seriesId: item.id })} />
       ) : null}
 
-      {!isLoading && visibleRows.length === 0 && featuredItems.length === 0 ? (
-        <View style={styles.emptyWrap}>
+      {!isLoading && !rowPagination.isFetching && !rowPagination.hasNextPage && visibleRows.length === 0 && featuredItems.length === 0 ? (
+        <View key="empty" style={styles.emptyWrap}>
           <Text style={styles.emptyTitle}>No content found</Text>
           <Text style={styles.emptyText}>Try another filter.</Text>
         </View>

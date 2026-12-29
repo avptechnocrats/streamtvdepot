@@ -50,7 +50,7 @@ export function PpvEventDetailsScreen({ route, navigation }: Props) {
               />
             </View>
           </ImageBackground>
-          {playRequested && playbackSource ? <OttVideoPlayer contentId={eventId} source={playbackSource} /> : null}
+          {playRequested && playbackSource ? <OttVideoPlayer title={event.title} contentId={eventId} analyticsType="ppv_event" source={playbackSource} /> : null}
           {!event.is_live ? <Text style={styles.status}>This event is not live right now.</Text> : null}
         </>
       ) : null}

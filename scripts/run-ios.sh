@@ -31,18 +31,27 @@ echo "  Scheme   : StreamTVDepot"
 echo ""
 
 cd "$ROOT"
-DEVICE_ID=$(xcrun xcdevice list | node -e '
-const fs = require("fs");
-const devices = JSON.parse(fs.readFileSync(0, "utf8"));
+DEVICE_ID=$(node -e '
+const { execFileSync } = require("child_process");
 const args = process.argv.slice(1);
 if (args.some(arg => ["--simulator", "--interactive", "--list-devices", "--help", "-h"].includes(arg))) process.exit(0);
 const udidIndex = args.indexOf("--udid");
 const nameIndex = args.indexOf("--device");
 const requestedId = udidIndex >= 0 ? args[udidIndex + 1] : undefined;
 const requestedName = nameIndex >= 0 && args[nameIndex + 1] && !args[nameIndex + 1].startsWith("--") ? args[nameIndex + 1] : undefined;
-const device = devices.find(device => !device.simulator && device.available && device.platform === "com.apple.platform.iphoneos" && (!requestedId || device.identifier === requestedId) && (!requestedName || device.name === requestedName));
-if (device) process.stdout.write(device.identifier);
-else if (nameIndex >= 0 || (requestedId && !devices.some(device => device.simulator && device.identifier === requestedId))) throw new Error("Requested iPhone is unavailable; connect and unlock it first");
+for (const timeout of [2, 5]) {
+  const devices = JSON.parse(execFileSync("xcrun", ["xcdevice", "list", "--timeout", String(timeout)], { encoding: "utf8" }));
+  if (requestedId && devices.some(device => device.simulator && device.identifier === requestedId)) break;
+  const phones = devices.filter(device => !device.simulator && device.platform === "com.apple.platform.iphoneos" && (!requestedId || device.identifier === requestedId) && (!requestedName || device.name === requestedName));
+  const device = phones.find(phone => phone.available && phone.interface === "usb") ?? phones.find(phone => phone.available);
+  if (device) {
+    process.stdout.write(device.identifier);
+    break;
+  }
+  if (timeout === 5 && (nameIndex >= 0 || requestedId || phones.some(phone => phone.interface === "usb"))) {
+    throw new Error("iPhone unavailable. Unlock it and check the connection in Xcode > Window > Devices and Simulators.");
+  }
+}
 ' -- "$@")
 
 if [[ -z "$DEVICE_ID" ]]; then

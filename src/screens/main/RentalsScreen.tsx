@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { FlatList, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, FlatList, StyleSheet, Text, View } from "react-native";
 import { useNavigation } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { BackTitleHeader } from "@/components/common/BackTitleHeader";
+import { EmptyState } from "@/components/common/EmptyState";
 import { Screen } from "@/components/common/Screen";
 import { fetchMySubscriptions } from "@/services/historyService";
 import { RootStackParamList } from "@/navigation/types";
@@ -18,7 +19,7 @@ function formatDate(value: string | null) {
 export function RentalsScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const userId = useAuthStore((state) => state.user?.id);
-  const { data = [], isLoading, isError } = useQuery({
+  const { data = [], isLoading, isError, refetch } = useQuery({
     queryKey: ["purchases-history", userId],
     enabled: Boolean(userId),
     queryFn: async () => {
@@ -33,9 +34,11 @@ export function RentalsScreen() {
   return (
     <Screen scroll={false} contentStyle={styles.container}>
       <BackTitleHeader title="Rentals & PPV" subtitle="Your one-time access purchases" onBack={() => navigation.goBack()} />
-      {isLoading ? <Text style={styles.status}>Loading purchases...</Text> : null}
-      {isError ? <Text style={styles.error}>Could not load your purchases. Pull to refresh and try again.</Text> : null}
-      {!isLoading && !isError ? (
+      {isLoading ? (
+        <ActivityIndicator style={styles.container} color={colors.primary} />
+      ) : isError ? (
+        <EmptyState icon="alert-circle-outline" title="Couldn't load purchases" actionLabel="Try again" actionIcon="refresh" onAction={() => { void refetch(); }} />
+      ) : (
         <FlatList
           data={data}
           keyExtractor={(item) => item.id}
@@ -56,16 +59,25 @@ export function RentalsScreen() {
               </View>
             );
           }}
-          ListEmptyComponent={<Text style={styles.status}>No rentals or PPV purchases yet.</Text>}
+          ListEmptyComponent={
+            <EmptyState
+              icon="ticket-outline"
+              title="No purchases yet"
+              message="Movies you rent and pay-per-view events you buy will appear here."
+              actionLabel="Browse PPV events"
+              actionIcon="calendar-outline"
+              onAction={() => navigation.navigate("PpvEvents")}
+            />
+          }
         />
-      ) : null}
+      )}
     </Screen>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  list: { paddingTop: 16, paddingBottom: 28, gap: 10 },
+  list: { flexGrow: 1, paddingTop: 16, paddingBottom: 28, gap: 10 },
   card: { borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface, borderRadius: 16, padding: 14, gap: 12 },
   cardTop: { flexDirection: "row", alignItems: "center", gap: 10 },
   icon: { width: 42, height: 42, borderRadius: 12, backgroundColor: "rgba(244,184,68,0.14)", alignItems: "center", justifyContent: "center" },
@@ -77,6 +89,4 @@ const styles = StyleSheet.create({
   active: { color: colors.success },
   expired: { color: colors.textSecondary },
   validity: { color: colors.textSecondary, fontSize: 12 },
-  status: { color: colors.textSecondary, textAlign: "center", marginTop: 24 },
-  error: { color: colors.danger, textAlign: "center", marginTop: 24 },
 });

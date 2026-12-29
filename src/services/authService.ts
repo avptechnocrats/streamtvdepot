@@ -1,4 +1,4 @@
-import { apiClient } from "@/api/client";
+import { apiClient, publicApiClient } from "@/api/client";
 import { clientConfig } from "@/config/clientConfig";
 import { UserProfile } from "@/types/models";
 
@@ -23,20 +23,19 @@ export interface SignupResponse {
 }
 
 export interface LoginPayload {
-  identifier: string;
+  email: string;
   password: string;
-  mode: "email" | "phone";
 }
 
 // ── Unauthenticated — client_slug injected into body (mirrors middleware.ts) ──
 
-export async function login({ identifier, password, mode }: LoginPayload): Promise<LoginChallenge> {
-  const payload = {
-    password,
-    client_slug: clientConfig.slug,
-    ...(mode === "phone" ? { phone: identifier } : { email: identifier }),
-  };
+export async function fetchPhoneLoginEnabled(signal: AbortSignal): Promise<boolean> {
+  const { data } = await publicApiClient.get<{ phone_login_enabled?: boolean }>("/auth/config/social-auth", { signal, timeout: 3000 });
+  return data?.phone_login_enabled === true;
+}
 
+export async function login({ email, password }: LoginPayload): Promise<LoginChallenge> {
+  const payload = { email, password, client_slug: clientConfig.slug };
   const { data } = await apiClient.post<LoginChallenge>("/auth/user/login", payload, { timeout: 60000 });
   return data;
 }
@@ -113,8 +112,10 @@ export async function refreshSession(refreshToken: string): Promise<{ access_tok
 
 // ── Authenticated — Bearer token identifies user + tenant ─────────────────────
 
-export async function fetchMe(): Promise<UserProfile> {
-  const { data } = await apiClient.get<UserProfile>("/auth/user/account");
+export async function fetchMe(accessToken?: string): Promise<UserProfile> {
+  const { data } = await apiClient.get<UserProfile>("/auth/user/account", {
+    headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
+  });
   return data;
 }
 

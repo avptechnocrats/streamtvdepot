@@ -13,6 +13,9 @@ import { WatchlistScreen } from "@/screens/main/WatchlistScreen";
 import { DownloadsScreen } from "@/screens/main/DownloadsScreen";
 import { TransactionsScreen } from "@/screens/main/TransactionsScreen";
 import { SubscriptionsScreen } from "@/screens/main/SubscriptionsScreen";
+import { AccountDetailsScreen } from "@/screens/main/AccountDetailsScreen";
+import { RemoveAccountScreen } from "@/screens/main/RemoveAccountScreen";
+import { PlaybackSettingsScreen } from "@/screens/main/PlaybackSettingsScreen";
 import { SecurityScreen } from "@/screens/main/SecurityScreen";
 import { HelpScreen } from "@/screens/main/HelpScreen";
 import { PpvEventsScreen } from "@/screens/main/PpvEventsScreen";
@@ -57,6 +60,9 @@ export function RootNavigator() {
       <Stack.Screen name="Downloads" component={DownloadsScreen} />
       <Stack.Screen name="Transactions" component={TransactionsScreen} />
       <Stack.Screen name="Subscriptions" component={SubscriptionsScreen} />
+      {token ? <Stack.Screen name="AccountDetails" component={AccountDetailsScreen} /> : null}
+      {token ? <Stack.Screen name="RemoveAccount" component={RemoveAccountScreen} options={{ gestureEnabled: false }} /> : null}
+      <Stack.Screen name="PlaybackSettings" component={PlaybackSettingsScreen} />
       <Stack.Screen name="Security" component={SecurityScreen} />
       <Stack.Screen name="Help" component={HelpScreen} />
       <Stack.Screen name="PpvEvents" component={PpvEventsScreen} />

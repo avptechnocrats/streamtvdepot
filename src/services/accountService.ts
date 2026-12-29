@@ -3,7 +3,6 @@ import { UserProfile } from "@/types/models";
 
 export interface UserProfileUpdate {
   full_name?: string;
-  phone?: string | null;
   avatar_url?: string | null;
   country?: string | null;
   billing_line1?: string | null;
@@ -24,14 +23,32 @@ export async function updateMyProfile(payload: UserProfileUpdate): Promise<UserP
   return data;
 }
 
-export async function sendPhoneVerification(password: string): Promise<{ message: string }> {
-  const { data } = await apiClient.post<{ message: string }>("/auth/user/account/phone-verification/send", { password }, { timeout: 30000 });
+export interface PhoneChallenge {
+  challenge_id: string;
+  current_required: boolean;
+  message: string;
+}
+
+export async function sendPhoneVerification(password: string, phone: string): Promise<PhoneChallenge> {
+  const { data } = await apiClient.post<PhoneChallenge>("/auth/user/account/phone-verification/send", { password, phone }, { timeout: 30000 });
   return data;
 }
 
-export async function confirmPhoneVerification(otp: string): Promise<UserProfile> {
-  const { data } = await apiClient.post<UserProfile>("/auth/user/account/phone-verification/confirm", { otp }, { timeout: 30000 });
+export async function resendPhoneVerification(challenge_id: string): Promise<PhoneChallenge> {
+  const { data } = await apiClient.post<PhoneChallenge>("/auth/user/account/phone-verification/resend", { challenge_id }, { timeout: 30000 });
   return data;
+}
+
+export async function confirmPhoneVerification(challenge_id: string, otp: string): Promise<UserProfile | PhoneChallenge> {
+  const { data } = await apiClient.post<UserProfile | PhoneChallenge>("/auth/user/account/phone-verification/confirm", { challenge_id, otp }, { timeout: 30000 });
+  return data;
+}
+
+export async function removeMyAccount(currentPassword: string): Promise<void> {
+  const response = await apiClient.delete("/auth/user/account", {
+    data: { current_password: currentPassword, confirmation: "DELETE" },
+  });
+  if (response.status !== 204) throw new Error("Account removal was not confirmed.");
 }
 
 export async function changeMyPassword(currentPassword: string, newPassword: string): Promise<void> {

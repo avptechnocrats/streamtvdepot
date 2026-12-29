@@ -4,6 +4,7 @@ import MaterialCommunityIcons from "react-native-vector-icons/MaterialCommunityI
 import Video from "react-native-video";
 import type { VideoRef } from "react-native-video";
 import { colors } from "@/theme/colors";
+import { qualityLimits, usePlayerStore } from "@/store/playerStore";
 
 interface TrailerPreviewProps {
   source?: string | null;
@@ -14,7 +15,9 @@ interface TrailerPreviewProps {
   startDelayMs?: number;
 }
 
-export function TrailerPreview({ source, active, onEnd, controlPosition = "top-right", videoScale = 1, startDelayMs = 900 }: TrailerPreviewProps) {
+export function TrailerPreview({ source, active: requested, onEnd, controlPosition = "top-right", videoScale = 1, startDelayMs = 900 }: TrailerPreviewProps) {
+  const settings = usePlayerStore(state => state.settings);
+  const active = requested && settings.previews;
   const [muted, setMuted] = useState(true);
   const [buffering, setBuffering] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -71,7 +74,7 @@ export function TrailerPreview({ source, active, onEnd, controlPosition = "top-r
         paused={false}
         muted={muted}
         repeat={false}
-        maxBitRate={1_800_000}
+        maxBitRate={Math.min(1_800_000, qualityLimits[settings.quality] ?? Infinity)}
         bufferConfig={bufferConfig}
         playInBackground={false}
         playWhenInactive={false}

@@ -10,6 +10,7 @@ import { Screen } from "@/components/common/Screen";
 import { SkeletonBlock } from "@/components/common/SkeletonBlock";
 import { ContentRail } from "@/components/content/ContentRail";
 import { OttVideoPlayer } from "@/components/content/OttVideoPlayer";
+import { PlayerFrame } from "@/components/content/PlaybackView";
 import { usePlayGate } from "@/hooks/usePlayGate";
 import { RootStackParamList } from "@/navigation/types";
 import { buildPlaybackSource } from "@/services/playbackService";
@@ -193,7 +194,7 @@ export function ContentDetailsScreen({ route }: Props) {
   return (
     <Screen contentStyle={styles.screenContent}>
       {playRequested && activePlaybackSource ? (
-        <View style={styles.playerSection}>
+        <PlayerFrame style={styles.playerSection}>
           <View style={styles.playerHeader}>
             <Pressable onPress={() => navigation.goBack()} style={styles.headerIcon} accessibilityRole="button" accessibilityLabel="Back">
               <MaterialCommunityIcons name="arrow-left" size={23} color={colors.textPrimary} />
@@ -207,7 +208,9 @@ export function ContentDetailsScreen({ route }: Props) {
             </Pressable>
           </View>
           <OttVideoPlayer
+            title={data?.title ?? ""}
             contentId={playbackMode === "trailer" ? `${contentId}-trailer` : contentId}
+            analyticsType={playbackMode === "trailer" ? null : "video"}
             source={activePlaybackSource}
             startPositionSeconds={playbackMode === "trailer" ? 0 : savedPosition}
             onPlaybackEnd={() => {
@@ -216,7 +219,7 @@ export function ContentDetailsScreen({ route }: Props) {
               setAutoplayPending(false);
             }}
           />
-        </View>
+        </PlayerFrame>
       ) : (
         <DetailHero imageUri={backdrop}>
             <View style={styles.heroTopBar}>

@@ -1,5 +1,7 @@
 import { useState } from "react";
-import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from "react-native";
+import { useQuery } from "@tanstack/react-query";
+import { useIsFocused } from "@react-navigation/native";
 import { isAxiosError } from "axios";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import MaterialCommunityIcons from "react-native-vector-icons/MaterialCommunityIcons";
@@ -8,9 +10,10 @@ import { InputField } from "@/components/common/InputField";
 import { PrimaryButton } from "@/components/common/PrimaryButton";
 import { AuthStackParamList } from "@/navigation/types";
 import { useAuth } from "@/hooks/useAuth";
-import type { LoginChallenge } from "@/services/authService";
+import { fetchPhoneLoginEnabled, type LoginChallenge } from "@/services/authService";
+import { clientConfig } from "@/config/clientConfig";
 import { colors } from "@/theme/colors";
-import { normalizePhone, validateEmail, validatePassword, validatePhone } from "@/utils/authValidation";
+import { validateEmail, validatePassword } from "@/utils/authValidation";
 
 type Props = NativeStackScreenProps<AuthStackParamList, "Login">;
 type LoginMode = "email" | "phone";
@@ -23,11 +26,37 @@ const socialProviders = [
 
 export function LoginScreen({ navigation }: Props) {
   const [mode, setMode] = useState<LoginMode>("email");
+  const focused = useIsFocused();
+  const settings = useQuery({
+    queryKey: ["phone-login-enabled", clientConfig.slug],
+    queryFn: ({ signal }) => fetchPhoneLoginEnabled(signal),
+    enabled: focused,
+    retry: false,
+    networkMode: "always",
+    gcTime: 0,
+  });
+  const phoneEnabled = settings.isSuccess && settings.data === true;
+  if (!phoneEnabled && mode === "phone") setMode("email");
+
+  return (
+    <AuthScreenShell compact onHomePress={() => navigation.getParent()?.navigate("Main", { screen: "Home" } as never)}>
+      {settings.isPending ? <ActivityIndicator accessibilityLabel="Loading sign in" color={colors.primaryStrong} /> : (
+        <LoginForm key={mode} navigation={navigation} mode={mode} setMode={setMode} phoneEnabled={phoneEnabled} />
+      )}
+    </AuthScreenShell>
+  );
+}
+
+function LoginForm({ navigation, mode, setMode, phoneEnabled }: {
+  navigation: Props["navigation"];
+  mode: LoginMode;
+  setMode: (mode: LoginMode) => void;
+  phoneEnabled: boolean;
+}) {
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [loginOtp, setLoginOtp] = useState("");
   const [challenge, setChallenge] = useState<LoginChallenge | null>(null);
-  const [notice, setNotice] = useState("");
   const [errors, setErrors] = useState<{ identifier?: string; password?: string }>({});
   const { loginMutation, sendPhoneOtpMutation, verifyLoginMutation } = useAuth();
   const pending = loginMutation.isPending || sendPhoneOtpMutation.isPending || verifyLoginMutation.isPending;
@@ -42,15 +71,10 @@ export function LoginScreen({ navigation }: Props) {
     setErrors((current) => ({ ...current, password: undefined }));
   };
 
-  const switchMode = (nextMode: LoginMode) => {
-    setMode(nextMode);
-    setIdentifier("");
-    setPassword("");
-    setLoginOtp("");
-    setChallenge(null);
-    setNotice("");
-    setErrors({});
-  };
+  const phone = identifier.replace(/[\s()-]/g, "");
+  const requestChallenge = () => mode === "phone"
+    ? sendPhoneOtpMutation.mutateAsync(phone)
+    : loginMutation.mutateAsync({ email: identifier.trim(), password });
 
   const onLogin = async () => {
     if (challenge) {
@@ -70,7 +94,8 @@ export function LoginScreen({ navigation }: Props) {
       return;
     }
     const nextErrors = {
-      identifier: mode === "email" ? validateEmail(identifier) ?? undefined : (validatePhone(identifier) ?? (!normalizePhone(identifier).startsWith("+") ? "Include the country code, starting with +." : undefined)),
+      identifier: mode === "email" ? validateEmail(identifier) ?? undefined
+        : /^\+[1-9]\d{6,14}$/.test(phone) ? undefined : "Enter a valid phone number with country code, starting with +.",
       password: mode === "email" ? validatePassword(password) ?? undefined : undefined,
     };
 
@@ -80,21 +105,7 @@ export function LoginScreen({ navigation }: Props) {
     }
 
     try {
-      if (mode === "phone") {
-        const phone = normalizePhone(identifier);
-        const result = await sendPhoneOtpMutation.mutateAsync(phone);
-        setIdentifier(phone);
-        setNotice(result.message);
-        setChallenge(result);
-        return;
-      }
-      const result = await loginMutation.mutateAsync({
-        identifier: identifier.trim(),
-        password,
-        mode,
-      });
-      setNotice(result.message);
-      setChallenge(result);
+      setChallenge(await requestChallenge());
     } catch (error) {
       const fallback = "Please verify your credentials and try again.";
       let message = fallback;
@@ -102,6 +113,10 @@ export function LoginScreen({ navigation }: Props) {
       if (isAxiosError<Record<string, unknown>>(error)) {
         const data = error.response?.data;
         const detail = typeof data?.detail === "string" ? data.detail : undefined;
+        if (mode === "email" && error.response?.status === 403 && detail?.startsWith("Email not verified")) {
+          navigation.replace("Signup", { verificationEmail: identifier.trim(), notice: detail });
+          return;
+        }
         const errorMessage = typeof data?.message === "string" ? data.message : undefined;
         const errorText = typeof data?.error === "string" ? data.error : undefined;
         message = detail || errorMessage || errorText || error.message || fallback;
@@ -113,12 +128,8 @@ export function LoginScreen({ navigation }: Props) {
 
   const onResendCode = async () => {
     try {
-      const result = mode === "phone"
-        ? await sendPhoneOtpMutation.mutateAsync(normalizePhone(identifier))
-        : await loginMutation.mutateAsync({ identifier: identifier.trim(), password, mode });
-      setChallenge(result);
+      setChallenge(await requestChallenge());
       setLoginOtp("");
-      setNotice(result.message);
       setErrors({});
     } catch (error) {
       const detail = isAxiosError<{ detail?: string }>(error) ? error.response?.data?.detail : undefined;
@@ -127,16 +138,15 @@ export function LoginScreen({ navigation }: Props) {
   };
 
   return (
-    <AuthScreenShell compact onHomePress={() => navigation.getParent()?.navigate("Main", { screen: "Home" } as never)}>
       <View style={styles.content}>
-        <View style={styles.segmentedControl}>
-          <Pressable disabled={pending} onPress={() => switchMode("email")} style={[styles.segment, mode === "email" && styles.segmentActive]}>
+        {phoneEnabled && <View style={styles.segmentedControl}>
+          <Pressable accessibilityRole="tab" accessibilityState={{ selected: mode === "email" }} disabled={pending} onPress={() => setMode("email")} style={[styles.segment, mode === "email" && styles.segmentActive]}>
             <Text style={[styles.segmentText, mode === "email" && styles.segmentTextActive]}>Email</Text>
           </Pressable>
-          <Pressable disabled={pending} onPress={() => switchMode("phone")} style={[styles.segment, mode === "phone" && styles.segmentActive]}>
+          <Pressable accessibilityRole="tab" accessibilityState={{ selected: mode === "phone" }} disabled={pending} onPress={() => setMode("phone")} style={[styles.segment, mode === "phone" && styles.segmentActive]}>
             <Text style={[styles.segmentText, mode === "phone" && styles.segmentTextActive]}>Phone</Text>
           </Pressable>
-        </View>
+        </View>}
 
         {!challenge ? <InputField
           label={mode === "email" ? "Email address" : "Phone number"}
@@ -161,6 +171,7 @@ export function LoginScreen({ navigation }: Props) {
           autoCapitalize="none"
           textContentType="password"
           value={password}
+          editable={!pending}
           onChangeText={updatePassword}
           placeholder="Enter your password"
           error={errors.password}
@@ -171,19 +182,22 @@ export function LoginScreen({ navigation }: Props) {
           keyboardType="number-pad"
           textContentType="oneTimeCode"
           value={loginOtp}
+          editable={!pending}
           onChangeText={(value) => { setLoginOtp(value.replace(/\D/g, "").slice(0, 6)); setErrors((current) => ({ ...current, identifier: undefined })); }}
           placeholder="Verification code"
           maxLength={6}
           error={errors.identifier}
         /> : null}
 
-        {challenge && notice ? <Text style={styles.modeHint}>{notice}</Text> : null}
+        {challenge ? <Text style={styles.modeHint}>
+          {mode === "phone" ? "If your phone number is registered and verified, you'll receive a sign-in code." : challenge.message}
+        </Text> : null}
 
         <PrimaryButton label={pending ? "Please wait..." : challenge ? "Verify and sign in" : mode === "phone" ? "Send code" : "Sign In"} onPress={onLogin} disabled={pending} />
 
         {challenge ? <>
           <Pressable disabled={pending} onPress={onResendCode}><Text style={styles.link}>Resend code</Text></Pressable>
-          <Pressable disabled={pending} onPress={() => { setChallenge(null); setLoginOtp(""); setNotice(""); setErrors({}); }}><Text style={styles.link}>Back to sign in</Text></Pressable>
+          <Pressable disabled={pending} onPress={() => { setChallenge(null); setLoginOtp(""); setErrors({}); }}><Text style={styles.link}>Back to sign in</Text></Pressable>
         </> : null}
 
         <View style={styles.socialSection}>
@@ -205,15 +219,14 @@ export function LoginScreen({ navigation }: Props) {
           </View>
         </View>
 
-        <Pressable onPress={() => navigation.navigate("ForgotPassword")}>
+        {!challenge && mode === "email" && <Pressable onPress={() => navigation.navigate("ForgotPassword")}>
           <Text style={styles.link}>Forgot password?</Text>
-        </Pressable>
+        </Pressable>}
 
-        <Pressable onPress={() => navigation.navigate("Signup")}>
+        <Pressable disabled={pending} onPress={() => navigation.navigate("Signup")}>
           <Text style={styles.link}>New user? Create account</Text>
         </Pressable>
       </View>
-    </AuthScreenShell>
   );
 }
 
