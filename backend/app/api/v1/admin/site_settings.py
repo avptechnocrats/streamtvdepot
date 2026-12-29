@@ -1,18 +1,23 @@
 import uuid
 import asyncio
 import re
+import secrets
 import smtplib
 from typing import Any
 
+import httpx
 from botocore.exceptions import BotoCoreError, ClientError
 from fastapi import APIRouter, Depends, HTTPException, status
+from redis.asyncio import Redis
+from redis.exceptions import RedisError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.dependencies import get_current_client_admin
-from app.core.security import encrypt_secret
+from app.core.security import decrypt_secret, encrypt_secret
+from app.core.sms import phone_rate_limit, send_sms_otp
 from app.core.smtp import send_email_via_smtp
 from app.core.email_templates import generate_professional_email_html
 from app.core.storage import cache_logo_locally, get_s3_client, presign_get_url
@@ -26,7 +31,9 @@ from app.schemas.client.site_settings import (
     SiteSettingsOut,
     GeneralSettingsOut,
     EmailSettingsOut,
+    SmsSettingsIn,
     SmsSettingsOut,
+    SmsTestRequest,
     GoogleOAuthSettingsOut,
     SocialAuthSettingsOut,
     SmtpTestRequest,
@@ -171,9 +178,12 @@ def _build_response(cfg: dict, client_name: str | None = None) -> SiteSettingsOu
         ),
         sms=SmsSettingsOut(
             enabled=sms_cfg.get("enabled", False),
+            provider=sms_cfg.get("provider", "twilio"),
             account_sid=sms_cfg.get("account_sid"),
             auth_token_set=bool(sms_cfg.get("auth_token_encrypted")),
             verify_service_sid=sms_cfg.get("verify_service_sid"),
+            msg91_auth_key_set=bool(sms_cfg.get("msg91_auth_key_encrypted")),
+            msg91_template_id=sms_cfg.get("msg91_template_id"),
         ),
         social_auth=SocialAuthSettingsOut(
             google=GoogleOAuthSettingsOut(
@@ -203,6 +213,35 @@ async def get_site_settings(
 
 
 # ─── PUT settings ─────────────────────────────────────────────────────────────
+
+def _updated_sms(current: dict, draft: SmsSettingsIn) -> dict:
+    sms = dict(current)
+    if "provider" not in draft.model_fields_set and sms.get("provider", "twilio") != "twilio":
+        raise HTTPException(status_code=409, detail="Reload SMS settings and select a provider before saving.")
+    if draft.provider == "twilio":
+        account_sid = (draft.account_sid or "").strip()
+        verify_service_sid = (draft.verify_service_sid or "").strip()
+        token = (draft.auth_token or "").strip()
+        if draft.enabled and not (account_sid and verify_service_sid and (token or sms.get("auth_token_encrypted"))):
+            raise HTTPException(status_code=422, detail="Twilio Account SID, Auth Token, and Verify Service SID are required.")
+        if draft.enabled and (not re.fullmatch(r"AC[0-9a-fA-F]{32}", account_sid) or not re.fullmatch(r"VA[0-9a-fA-F]{32}", verify_service_sid)):
+            raise HTTPException(status_code=422, detail="Enter valid Twilio Account and Verify Service SIDs.")
+        sms.update({"account_sid": account_sid, "verify_service_sid": verify_service_sid})
+        if token:
+            sms["auth_token_encrypted"] = encrypt_secret(token)
+    else:
+        template_id = (draft.msg91_template_id or "").strip()
+        auth_key = (draft.msg91_auth_key or "").strip()
+        if auth_key and not re.fullmatch(r"[!-~]+", auth_key):
+            raise HTTPException(status_code=422, detail="Enter a valid MSG91 Auth Key without spaces or control characters.")
+        if draft.enabled and not (template_id and (auth_key or sms.get("msg91_auth_key_encrypted"))):
+            raise HTTPException(status_code=422, detail="MSG91 Auth Key and OTP Template ID are required.")
+        sms["msg91_template_id"] = template_id
+        if auth_key:
+            sms["msg91_auth_key_encrypted"] = encrypt_secret(auth_key)
+    sms.update({"enabled": draft.enabled, "provider": draft.provider})
+    return sms
+
 
 @router.put("", response_model=SiteSettingsOut, summary="Save site settings")
 async def save_site_settings(
@@ -287,18 +326,7 @@ async def save_site_settings(
             cfg["mail_password_encrypted"] = encrypt_secret(cfg.pop("mail_password"))
 
     if payload.sms is not None:
-        sms = dict(cfg.get("sms") or {})
-        account_sid = (payload.sms.account_sid or "").strip()
-        verify_service_sid = (payload.sms.verify_service_sid or "").strip()
-        token = (payload.sms.auth_token or "").strip()
-        if payload.sms.enabled and not (account_sid and verify_service_sid and (token or sms.get("auth_token_encrypted"))):
-            raise HTTPException(status_code=422, detail="Twilio Account SID, Auth Token, and Verify Service SID are required.")
-        if payload.sms.enabled and (not re.fullmatch(r"AC[0-9a-fA-F]{32}", account_sid) or not re.fullmatch(r"VA[0-9a-fA-F]{32}", verify_service_sid)):
-            raise HTTPException(status_code=422, detail="Enter valid Twilio Account and Verify Service SIDs.")
-        sms.update({"enabled": payload.sms.enabled, "account_sid": account_sid, "verify_service_sid": verify_service_sid})
-        if token:
-            sms["auth_token_encrypted"] = encrypt_secret(token)
-        cfg["sms"] = sms
+        cfg["sms"] = _updated_sms(cfg.get("sms") or {}, payload.sms)
 
     if payload.social_auth is not None:
         s = payload.social_auth
@@ -336,6 +364,59 @@ async def save_site_settings(
     await db.refresh(client)
 
     return _build_response(dict(client.site_config), client_name=client.name if client else None)
+
+
+def _sms_test_provider_error(provider: str, error: httpx.HTTPStatusError) -> str:
+    if provider != "twilio":
+        return "Test SMS failed. Check the provider settings and recipient number."
+    try:
+        body = error.response.json()
+        code = body.get("code") if isinstance(body, dict) else None
+    except ValueError:
+        code = None
+    if type(code) is not int or not 10000 <= code <= 999999:
+        code = None
+    messages = {
+        20003: "Check that the Account SID and Auth Token belong to the same Twilio account and are valid.",
+        20404: "Check that the Verify Service SID exists in this Twilio account.",
+        60200: "Check the phone number and Verify service configuration, including Custom Verification Code.",
+        60203: "Twilio's verification send limit was reached. Wait before retrying.",
+        60205: "The recipient number does not support SMS according to Twilio.",
+        60212: "Too many verification requests were sent to this number. Wait before retrying.",
+    }
+    if code is not None:
+        return f"Twilio rejected the test SMS (error {code}). {messages.get(code, 'Check the error in the Twilio Console.') }"
+    if error.response.status_code == 429:
+        return "Twilio rate-limited the test SMS. Wait before retrying."
+    return "Twilio rejected the test SMS. Check the Verify service and account settings."
+
+
+@router.post("/sms/test", summary="Send a test OTP without saving SMS settings")
+async def test_site_sms(
+    payload: SmsTestRequest,
+    db: AsyncSession = Depends(get_db),
+    admin=Depends(get_current_client_admin),
+) -> dict[str, str]:
+    client = await _get_client(admin._client_id, db)
+    current = (client.site_config or {}).get("sms") or {}
+    sms = _updated_sms(current, payload.sms.model_copy(update={"enabled": True}))
+    try:
+        async with Redis.from_url(settings.REDIS_URL, socket_connect_timeout=2, socket_timeout=2) as cache:
+            if not await phone_rate_limit(cache, f"sms-test:{client.id}", 3, 600):
+                raise HTTPException(status_code=429, detail="Test SMS limit reached. Try again in 10 minutes.")
+    except (RedisError, OSError):
+        raise HTTPException(status_code=503, detail="SMS testing is temporarily unavailable.") from None
+    try:
+        if sms["provider"] == "msg91":
+            credentials = ("msg91", "", decrypt_secret(sms["msg91_auth_key_encrypted"]), sms["msg91_template_id"])
+        else:
+            credentials = ("twilio", sms["account_sid"], decrypt_secret(sms["auth_token_encrypted"]), sms["verify_service_sid"])
+        await send_sms_otp(credentials, payload.phone, f"{secrets.randbelow(1_000_000):06d}", cancel_previous=False)
+    except httpx.HTTPStatusError as error:
+        raise HTTPException(status_code=502, detail=_sms_test_provider_error(sms["provider"], error)) from None
+    except (httpx.HTTPError, RuntimeError, ValueError):
+        raise HTTPException(status_code=502, detail="Test SMS failed. Check the provider settings and recipient number.") from None
+    return {"message": "The provider accepted the test SMS. Check the recipient phone for delivery."}
 
 
 @router.post("/email/test", response_model=SmtpTestResponse, summary="Send SMTP test email")

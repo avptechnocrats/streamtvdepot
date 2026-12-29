@@ -43,9 +43,12 @@ export interface EmailSettingsOut {
 
 export interface SmsSettingsOut {
     enabled: boolean;
+    provider: "twilio" | "msg91";
     account_sid: string | null;
     auth_token_set: boolean;
     verify_service_sid: string | null;
+    msg91_auth_key_set: boolean;
+    msg91_template_id: string | null;
 }
 
 export interface GoogleOAuthSettingsOut {
@@ -112,7 +115,7 @@ export interface SocialAuthSettingsIn {
 export interface SiteSettingsIn {
     general?: GeneralSettingsIn;
     email?: EmailSettingsIn;
-    sms?: { enabled: boolean; account_sid: string; auth_token?: string; verify_service_sid: string };
+    sms?: { enabled: boolean; provider: "twilio" | "msg91"; account_sid?: string; auth_token?: string; verify_service_sid?: string; msg91_auth_key?: string; msg91_template_id?: string };
     social_auth?: SocialAuthSettingsIn;
     onboarding_completed?: boolean;
 }
@@ -187,6 +190,11 @@ export async function presignLogoUpload(
         ENDPOINTS.admin.siteSettingsLogoPresign,
         payload,
     );
+    return res.data;
+}
+
+export async function testSiteSms(phone: string, sms: NonNullable<SiteSettingsIn["sms"]>): Promise<{ message: string }> {
+    const res = await apiClient.post<{ message: string }>(ENDPOINTS.admin.siteSettingsSmsTest, { phone, sms });
     return res.data;
 }
 

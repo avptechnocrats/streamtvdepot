@@ -14,6 +14,7 @@ export interface EndUserOut {
     country: string | null;
     is_active: boolean;
     is_email_verified: boolean;
+    is_phone_verified?: boolean;
     created_at: string;
 }
 

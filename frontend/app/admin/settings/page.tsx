@@ -7,6 +7,7 @@ import { Upload, Loader2, Check, X, Eye, EyeOff, ChevronDown, Settings, Pencil, 
 import {
     fetchSiteSettings,
     saveSiteSettings,
+    testSiteSms,
     testSiteSmtpConnection,
     presignLogoUpload,
     type SiteSettingsOut,
@@ -824,46 +825,113 @@ function ClientSocialAuthTab({ data, onSaved, pushToast }: { data: SiteSettingsO
     );
 }
 
-function ClientSmsTab({ data, onSaved, pushToast }: { data: SiteSettingsOut["sms"]; onSaved: (sms: SiteSettingsOut["sms"]) => void; pushToast: (msg: string, type?: ToastType) => void }) {
+type SmsAction = "save" | "test" | null;
+
+function ClientSmsTab({ data, onSaved, pushToast, action, setAction }: {
+    data: SiteSettingsOut["sms"];
+    onSaved: (sms: SiteSettingsOut["sms"]) => void;
+    pushToast: (msg: string, type?: ToastType) => void;
+    action: SmsAction;
+    setAction: (action: SmsAction) => void;
+}) {
     const [enabled, setEnabled] = useState(data?.enabled ?? false);
+    const [provider, setProvider] = useState<"twilio" | "msg91">(data?.provider ?? "twilio");
     const [accountSid, setAccountSid] = useState(data?.account_sid ?? "");
     const [serviceSid, setServiceSid] = useState(data?.verify_service_sid ?? "");
     const [token, setToken] = useState("");
-    const [saving, setSaving] = useState(false);
+    const [msg91AuthKey, setMsg91AuthKey] = useState("");
+    const [msg91TemplateId, setMsg91TemplateId] = useState(data?.msg91_template_id ?? "");
+    const [testPhone, setTestPhone] = useState("");
+    const busy = action !== null;
+    const [savedVersion, setSavedVersion] = useState(0);
 
-    async function save() {
-        setSaving(true);
+    function changeProvider(value: string) {
+        setToken("");
+        setMsg91AuthKey("");
+        setProvider(value === "msg91" ? "msg91" : "twilio");
+    }
+
+    async function submit(operation: Exclude<SmsAction, null>) {
+        if (busy) return;
+        const phone = testPhone.replace(/[\s()-]/g, "");
+        if (operation === "test" && !/^\+[1-9][0-9]{6,14}$/.test(phone)) {
+            pushToast("Enter a phone number with its country code, such as +12025550123.", "error");
+            return;
+        }
+        setAction(operation);
         try {
-            const result = await saveSiteSettings({ sms: { enabled, account_sid: accountSid.trim(), verify_service_sid: serviceSid.trim(), ...(token.trim() ? { auth_token: token.trim() } : {}) } });
+            if (provider === "msg91" && !data?.provider) {
+                pushToast("MSG91 is not available on this server yet. Reload settings after the server update.", "error");
+                return;
+            }
+            const sms = provider === "twilio" ? {
+                enabled, provider, account_sid: accountSid.trim(), verify_service_sid: serviceSid.trim(),
+                ...(token.trim() ? { auth_token: token.trim() } : {}),
+            } : {
+                enabled, provider, msg91_template_id: msg91TemplateId.trim(),
+                ...(msg91AuthKey.trim() ? { msg91_auth_key: msg91AuthKey.trim() } : {}),
+            };
+            if (operation === "test") {
+                const result = await testSiteSms(phone, sms);
+                pushToast(result.message);
+                return;
+            }
+            const result = await saveSiteSettings({ sms });
+            if ((result.sms.provider ?? "twilio") !== provider) {
+                pushToast("The server did not save the selected SMS provider. Reload settings and retry.", "error");
+                return;
+            }
             onSaved(result.sms);
             setToken("");
+            setMsg91AuthKey("");
+            setSavedVersion((version) => version + 1);
             pushToast("SMS settings saved.");
         } catch (error) {
-            pushToast(parseApiError(error).message || "Failed to save SMS settings.", "error");
+            pushToast(parseApiError(error).message, "error");
         } finally {
-            setSaving(false);
+            setAction(null);
         }
     }
 
     return (
-        <div className="space-y-6">
+        <fieldset disabled={busy} aria-busy={busy} className="min-w-0 space-y-6">
             <SectionCard>
-                <SectionHeading>Twilio Verify</SectionHeading>
-                <LabeledSwitch checked={enabled} onCheckedChange={setEnabled} label="Enable phone OTP sign-in" />
-                <FormField label="Account SID"><TextInput value={accountSid} onChange={setAccountSid} placeholder="AC..." /></FormField>
-                <FormField label="Auth Token"><SecretInput value={token} onChange={setToken} isSet={data?.auth_token_set ?? false} placeholder="Twilio Auth Token" /></FormField>
-                <FormField label="Verify Service SID" hint="Enable Custom Verification Code in the Twilio Verify service settings."><TextInput value={serviceSid} onChange={setServiceSid} placeholder="VA..." /></FormField>
+                <SectionHeading>SMS Settings</SectionHeading>
+                <LabeledSwitch checked={enabled} onCheckedChange={setEnabled} disabled={busy} label="Enable phone OTP sign-in" />
+                <FormField label="SMS Service Provider">
+                    <select aria-label="SMS Service Provider" value={provider} onChange={(event) => changeProvider(event.target.value)} className={inputCls}>
+                        <option value="twilio">Twilio</option>
+                        <option value="msg91">MSG91</option>
+                    </select>
+                </FormField>
+                {provider === "twilio" ? <>
+                    <FormField label="Account SID"><TextInput value={accountSid} onChange={setAccountSid} placeholder="AC..." /></FormField>
+                    <FormField label="Auth Token"><SecretInput key={`twilio-${savedVersion}`} value={token} onChange={setToken} isSet={data?.auth_token_set ?? false} placeholder="Twilio Auth Token" /></FormField>
+                    <FormField label="Verify Service SID" hint="Enable Custom Verification Code in the Twilio Verify service settings."><TextInput value={serviceSid} onChange={setServiceSid} placeholder="VA..." /></FormField>
+                </> : <>
+                    <FormField label="Auth Key"><SecretInput key={`msg91-${savedVersion}`} value={msg91AuthKey} onChange={setMsg91AuthKey} isSet={data?.msg91_auth_key_set ?? false} placeholder="MSG91 Auth Key" /></FormField>
+                    <FormField label="OTP Template ID" hint="Use an MSG91 OTP template containing ##OTP##."><TextInput value={msg91TemplateId} onChange={setMsg91TemplateId} placeholder="MSG91 OTP Template ID" /></FormField>
+                </>}
+                <FormField label="Test phone number">
+                    <div className="flex flex-col gap-2 sm:flex-row">
+                        <input type="tel" aria-label="Test phone number" value={testPhone} onChange={(event) => setTestPhone(event.target.value)} placeholder="+12025550123" className={inputCls} />
+                        <button type="button" onClick={() => submit("test")} disabled={busy} className="inline-flex h-9 shrink-0 items-center justify-center gap-2 rounded-lg border border-border px-4 text-sm font-medium hover:bg-secondary disabled:opacity-50">
+                            {action === "test" ? <Loader2 size={14} className="animate-spin" /> : <MessageSquare size={14} />} Test SMS
+                        </button>
+                    </div>
+                </FormField>
             </SectionCard>
             <div className="flex justify-end">
-                <button onClick={save} disabled={saving} className="flex items-center gap-2 px-5 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50">
-                    {saving ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} Save SMS Settings
+                <button type="button" onClick={() => submit("save")} disabled={busy} className="flex items-center gap-2 px-5 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90 transition-colors disabled:opacity-50">
+                    {action === "save" ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} Save SMS Settings
                 </button>
             </div>
-        </div>
+        </fieldset>
     );
 }
 
 function ClientAdminSettings() {
+    const [smsAction, setSmsAction] = useState<SmsAction>(null);
     const [activeTab, setActiveTab] = useState<"General" | "Email" | "SMS" | "Social Auth">("General");
     const [settings, setSettings] = useState<SiteSettingsOut | null>(null);
     const [loading, setLoading] = useState(true);
@@ -893,7 +961,7 @@ function ClientAdminSettings() {
             </div>
             <div className="flex gap-1 border-b border-border">
                 {tabs.map(({ value, label, icon: Icon, color }) => (
-                    <button key={value} onClick={() => setActiveTab(value)} className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${activeTab === value ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
+                    <button key={value} disabled={smsAction !== null} onClick={() => setActiveTab(value)} className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 transition-colors ${activeTab === value ? "border-primary text-primary" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
                         <Icon size={16} aria-hidden="true" className={color} />
                         {label}
                     </button>
@@ -906,7 +974,7 @@ function ClientAdminSettings() {
                     <>
                         {activeTab === "General" && <ClientGeneralTab data={settings.general} onSaved={(general) => setSettings((p) => p ? { ...p, general } : p)} pushToast={pushToast} />}
                         {activeTab === "Email" && <ClientEmailTab data={settings.email} onSaved={(email) => setSettings((p) => p ? { ...p, email } : p)} pushToast={pushToast} />}
-                        {activeTab === "SMS" && <ClientSmsTab data={settings.sms} onSaved={(sms) => setSettings((p) => p ? { ...p, sms } : p)} pushToast={pushToast} />}
+                        {activeTab === "SMS" && <ClientSmsTab data={settings.sms} action={smsAction} setAction={setSmsAction} onSaved={(sms) => setSettings((p) => p ? { ...p, sms } : p)} pushToast={pushToast} />}
                         {activeTab === "Social Auth" && <ClientSocialAuthTab data={settings.social_auth} onSaved={(social_auth) => setSettings((p) => p ? { ...p, social_auth } : p)} pushToast={pushToast} />}
                     </>
                 )}
