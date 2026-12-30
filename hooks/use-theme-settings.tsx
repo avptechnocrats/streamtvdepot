@@ -6,22 +6,13 @@ import { useUserPrefs } from "@/hooks/use-user-prefs";
 import { fetchThemeSettings } from "@/lib/services";
 import { toThemePrefs } from "@/lib/theme-prefs";
 
-/**
- * Fetches the admin-saved theme settings from /api/v1/admin/theme-settings
- * and applies them to the theme + user-prefs contexts.
- *
- * Call this hook once at the top of ThemeRenderer (or any page that should
- * reflect the server-saved settings). Falls back silently to whatever is
- * already in localStorage if the API call fails (e.g. not authenticated).
- */
 export function useThemeSettings() {
     const { setSiteTheme } = useTheme();
-    const { setPrefs, markPrefsReady } = useUserPrefs();
+    const { prefsReady, setPrefs, markPrefsReady } = useUserPrefs();
     const applied = useRef(false);
 
-    // Runs after a server render too, because the server's copy may be cached.
     useEffect(() => {
-        if (applied.current) return;
+        if (prefsReady || applied.current) return;
         applied.current = true;
 
         fetchThemeSettings()
@@ -35,6 +26,5 @@ export function useThemeSettings() {
             .finally(() => {
                 markPrefsReady();
             });
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, []);
+    }, [prefsReady, setSiteTheme, setPrefs, markPrefsReady]);
 }

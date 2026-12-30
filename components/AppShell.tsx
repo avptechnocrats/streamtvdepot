@@ -12,6 +12,8 @@ import TenantMaintenanceScreen from "@/components/TenantMaintenanceScreen";
 import { checkTenantAvailability } from "@/lib/services/tenant-status";
 import { fetchPublicActiveMenus, type PublicActiveMenus } from "@/lib/services/menus";
 
+const authPages = new Set(["/login", "/signup", "/forgot-password", "/reset-password", "/verify-email"]);
+
 export default function AppShell({ children, initialMenus }: { children: React.ReactNode; initialMenus: PublicActiveMenus | null }) {
     useThemeSettings();
     const { activeTheme } = useTheme();
@@ -19,13 +21,13 @@ export default function AppShell({ children, initialMenus }: { children: React.R
     const { isLoading: settingsLoading } = useSiteSettings();
     const queryClient = useQueryClient();
     const pathname = usePathname();
+    const isAuthPage = authPages.has(pathname);
     const { isPending: menusLoading } = useQuery({
         queryKey: ["active-menus"],
         queryFn: () => fetchPublicActiveMenus().catch(() =>
             queryClient.getQueryData<PublicActiveMenus>(["active-menus"]) ?? { header: null, footer: null }
         ),
         initialData: initialMenus ?? undefined,
-        initialDataUpdatedAt: 0,
         staleTime: 60_000,
     });
     const { Navbar, Footer } = activeTheme.components;
@@ -35,6 +37,8 @@ export default function AppShell({ children, initialMenus }: { children: React.R
     useEffect(() => setMounted(true), []);
 
     useEffect(() => {
+        if (isAuthPage) return;
+
         let cancelled = false;
 
         checkTenantAvailability().then((result) => {
@@ -46,14 +50,14 @@ export default function AppShell({ children, initialMenus }: { children: React.R
         return () => {
             cancelled = true;
         };
-    }, []);
+    }, [isAuthPage]);
 
-    if (isTenantInactive) {
+    if (!isAuthPage && isTenantInactive) {
         return <TenantMaintenanceScreen />;
     }
 
     // Only the home page is server-rendered; other routes render their content after mount.
-    const loading = !prefsReady || settingsLoading || menusLoading || (!mounted && pathname !== "/");
+    const loading = !prefsReady || settingsLoading || (!isAuthPage && menusLoading) || (!mounted && pathname !== "/");
     return (
         <div className="min-h-screen bg-background">
             <Navbar />

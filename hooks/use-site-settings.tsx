@@ -42,7 +42,7 @@ function shouldSkipPublicSettingsFetch(): boolean {
 export function SiteSettingsProvider({ children, initialSettings }: { children: React.ReactNode; initialSettings?: PublicSiteSettings | null }) {
     const [settings, setSettings] = useState<PublicSiteSettings>(initialSettings ?? defaultSettings);
     const [isLoading, setIsLoading] = useState(!initialSettings);
-    const fetched = useRef(false);
+    const fetched = useRef(Boolean(initialSettings));
 
     useEffect(() => {
         if (shouldSkipPublicSettingsFetch()) {

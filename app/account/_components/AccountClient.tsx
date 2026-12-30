@@ -23,6 +23,8 @@ import {
     uploadMyAvatar,
     updateMyProfile,
     sendPhoneVerification,
+    resendPhoneVerification,
+    type PhoneChallenge,
     confirmPhoneVerification,
     type UserProfile,
     type UpdateProfilePayload,
@@ -57,7 +59,14 @@ export default function AccountClient() {
     const [verifyPhoneOpen, setVerifyPhoneOpen] = useState(false);
     const [verifyPhonePassword, setVerifyPhonePassword] = useState("");
     const [verifyPhoneOtp, setVerifyPhoneOtp] = useState("");
-    const [verifyPhoneSent, setVerifyPhoneSent] = useState(false);
+    const [targetPhone, setTargetPhone] = useState("");
+    const [challenge, setChallenge] = useState<PhoneChallenge | null>(null);
+    const [cooldown, setCooldown] = useState(0);
+    useEffect(() => {
+        if (!cooldown) return;
+        const timer = setTimeout(() => setCooldown(cooldown - 1), 1000);
+        return () => clearTimeout(timer);
+    }, [cooldown]);
     const [verifyPhoneBusy, setVerifyPhoneBusy] = useState(false);
     const [verifyPhoneMessage, setVerifyPhoneMessage] = useState<string | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
@@ -77,9 +86,9 @@ export default function AccountClient() {
 
     function startEdit() {
         if (!profile) return;
+        closeVerification();
         setForm({
             full_name: profile.full_name,
-            phone: profile.phone ?? "",
             country: profile.country ?? "",
             billing_line1: profile.billing_line1 ?? "",
             billing_line2: profile.billing_line2 ?? "",
@@ -96,23 +105,40 @@ export default function AccountClient() {
         setEditing(true);
     }
 
-    async function handlePhoneVerification() {
-        if (!accessToken) return;
+    function closeVerification() {
+        setVerifyPhoneOpen(false);
+        setChallenge(null);
+        setCooldown(0);
+        setVerifyPhoneOtp("");
+        setVerifyPhonePassword("");
+        setVerifyPhoneMessage(null);
+        setTargetPhone("");
+    }
+
+    async function handlePhoneVerification(resend = false) {
+        if (!accessToken || verifyPhoneBusy) return;
+        const phone = targetPhone.replace(/[\s()-]/g, "");
+        if (!/^\+[1-9]\d{6,14}$/.test(phone)) {
+            setVerifyPhoneMessage("Include the country code, for example +12025550123.");
+            return;
+        }
         setVerifyPhoneBusy(true);
         setVerifyPhoneMessage(null);
         try {
-            if (!verifyPhoneSent) {
-                const result = await sendPhoneVerification(verifyPhonePassword, accessToken);
-                setVerifyPhoneSent(true);
-                setVerifyPhoneMessage(result.message);
-                setVerifyPhonePassword("");
-            } else {
-                const updated = await confirmPhoneVerification(verifyPhoneOtp, accessToken);
-                setProfile(updated);
-                setVerifyPhoneOpen(false);
-                setVerifyPhoneSent(false);
+            const result = !challenge ? await sendPhoneVerification(verifyPhonePassword, phone, accessToken)
+                : resend ? await resendPhoneVerification(challenge.challenge_id, accessToken)
+                : await confirmPhoneVerification(challenge.challenge_id, verifyPhoneOtp, accessToken);
+            if ("challenge_id" in result) {
+                setChallenge(result);
+                setCooldown(60);
                 setVerifyPhoneOtp("");
+                setVerifyPhonePassword("");
+            } else if (result.id) {
+                setProfile(result);
+                closeVerification();
                 toast({ description: "Phone number verified." });
+            } else {
+                setVerifyPhoneMessage("Phone verification is temporarily unavailable.");
             }
         } catch (error) {
             setVerifyPhoneMessage(error instanceof Error ? error.message : "Phone verification failed.");
@@ -187,7 +213,6 @@ export default function AccountClient() {
         try {
             const updatePayload: UpdateProfilePayload = {
                 full_name: form.full_name?.trim() || undefined,
-                phone: form.phone?.trim() || undefined,
                 country: form.country?.trim() || undefined,
                 billing_line1: form.billing_line1?.trim() || null,
                 billing_line2: form.billing_line2?.trim() || null,
@@ -373,8 +398,8 @@ export default function AccountClient() {
 
             {/* Edit form */}
             {editing ? (
-                <form onSubmit={handleSave} className="rounded-2xl border border-primary/30 bg-card p-6 space-y-4">
-                    <div className="flex items-center justify-between mb-1">
+                <form onSubmit={handleSave} className="grid grid-cols-1 gap-4 rounded-2xl border border-primary/30 bg-card p-6 sm:grid-cols-2">
+                    <div className="col-span-full flex items-center justify-between mb-1">
                         <p className="text-sm font-semibold text-foreground">Edit Profile</p>
                         <button
                             type="button"
@@ -385,9 +410,9 @@ export default function AccountClient() {
                         </button>
                     </div>
                     {saveError && (
-                        <p className="text-sm text-destructive bg-destructive/10 border border-destructive/20 rounded-lg px-4 py-2">{saveError}</p>
+                        <p className="col-span-full text-sm text-destructive bg-destructive/10 border border-destructive/20 rounded-lg px-4 py-2">{saveError}</p>
                     )}
-                    <div className="pb-3 border-b border-border/50">
+                    <div className="col-span-full pb-3 border-b border-border/50">
                         <p className="text-xs font-medium text-muted-foreground mb-2">Profile Picture</p>
                         <p className="text-xs text-muted-foreground/70">Click on the avatar above to change your profile picture</p>
                     </div>
@@ -397,16 +422,6 @@ export default function AccountClient() {
                             type="text"
                             value={form.full_name ?? ""}
                             onChange={(e) => setForm((f) => ({ ...f, full_name: e.target.value }))}
-                            className="w-full h-10 text-sm px-3 rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/40"
-                        />
-                    </div>
-                    <div className="space-y-1.5">
-                        <label className="text-xs font-medium text-muted-foreground">Phone</label>
-                        <input
-                            type="tel"
-                            value={form.phone ?? ""}
-                            onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))}
-                            placeholder="e.g. +1 555 123 4567"
                             className="w-full h-10 text-sm px-3 rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/40"
                         />
                     </div>
@@ -465,7 +480,7 @@ export default function AccountClient() {
                     </div>
 
                     {/* Billing Address */}
-                    <div className="pt-2 pb-1">
+                    <div className="col-span-full pt-2 pb-1">
                         <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                             Billing Address
                         </p>
@@ -493,7 +508,7 @@ export default function AccountClient() {
                             className="w-full h-10 text-sm px-3 rounded-lg border border-border bg-background focus:outline-none focus:ring-1 focus:ring-primary/40"
                         />
                     </div>
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="col-span-full grid grid-cols-1 gap-4 sm:grid-cols-2">
                         <div className="space-y-1.5">
                             <label className="text-xs font-medium text-muted-foreground">City</label>
                             <input
@@ -515,7 +530,7 @@ export default function AccountClient() {
                             />
                         </div>
                     </div>
-                    <div className="grid grid-cols-2 gap-3">
+                    <div className="col-span-full grid grid-cols-1 gap-4 sm:grid-cols-2">
                         <div className="space-y-1.5">
                             <label className="text-xs font-medium text-muted-foreground">Postal Code</label>
                             <input
@@ -581,7 +596,7 @@ export default function AccountClient() {
                         </div>
                     </div>
 
-                    <div className="flex gap-3 pt-1">
+                    <div className="col-span-full flex gap-3 pt-1">
                         <button
                             type="submit"
                             disabled={saving}
@@ -623,14 +638,21 @@ export default function AccountClient() {
                             <p className="text-xs text-muted-foreground">Phone number</p>
                             <p className="text-sm font-medium text-foreground">{profile.phone || "–"}</p>
                             {profile.phone && <p className="text-xs text-muted-foreground">{profile.is_phone_verified ? "Verified" : "Not verified"}</p>}
-                            {profile.phone && !profile.is_phone_verified && !verifyPhoneOpen && <button type="button" onClick={() => setVerifyPhoneOpen(true)} className="mt-2 text-sm text-primary">Verify phone</button>}
+                            {!verifyPhoneOpen && <button type="button" onClick={() => { setTargetPhone(profile.is_phone_verified ? "" : profile.phone ?? ""); setVerifyPhoneOpen(true); }} className="mt-2 text-sm text-primary">{profile.is_phone_verified ? "Change phone" : profile.phone ? "Verify or change phone" : "Add phone"}</button>}
                             {verifyPhoneOpen && <div className="mt-3 max-w-sm space-y-2">
-                                <label htmlFor="verify-phone-input" className="block text-xs font-medium">{verifyPhoneSent ? "SMS verification code" : "Current password"}</label>
-                                <input id="verify-phone-input" type={verifyPhoneSent ? "text" : "password"} inputMode={verifyPhoneSent ? "numeric" : undefined} autoComplete={verifyPhoneSent ? "one-time-code" : "current-password"} value={verifyPhoneSent ? verifyPhoneOtp : verifyPhonePassword} onChange={(event) => verifyPhoneSent ? setVerifyPhoneOtp(event.target.value.replace(/\D/g, "").slice(0, 6)) : setVerifyPhonePassword(event.target.value)} className="w-full h-10 text-sm px-3 rounded-lg border border-border bg-background" />
+                                {!challenge && <>
+                                    <label htmlFor="target-phone" className="block text-xs font-medium">Number to verify</label>
+                                    <input id="target-phone" type="tel" autoComplete="tel" disabled={verifyPhoneBusy} value={targetPhone} onChange={event => setTargetPhone(event.target.value)} placeholder="+1 202 555 0123" className="w-full h-10 text-sm px-3 rounded-lg border border-border bg-background" />
+                                </>}
+                                {profile.is_phone_verified && !challenge && <p className="text-xs text-muted-foreground">Verify your current number, then the new number. If you no longer have access, contact support.</p>}
+                                {challenge && <p role="status" className="text-xs text-muted-foreground">{challenge.message}</p>}
+                                <label htmlFor="verify-phone-input" className="block text-xs font-medium">{challenge ? challenge.current_required ? "Current number code" : "Phone verification code" : "Current password"}</label>
+                                <input key={challenge?.challenge_id ?? "password"} id="verify-phone-input" disabled={verifyPhoneBusy} type={challenge ? "text" : "password"} inputMode={challenge ? "numeric" : undefined} autoComplete={challenge ? "one-time-code" : "current-password"} value={challenge ? verifyPhoneOtp : verifyPhonePassword} onChange={(event) => challenge ? setVerifyPhoneOtp(event.target.value.replace(/\D/g, "").slice(0, 6)) : setVerifyPhonePassword(event.target.value)} className="w-full h-10 text-sm px-3 rounded-lg border border-border bg-background" />
+                                {challenge && <button type="button" disabled={verifyPhoneBusy || cooldown > 0} onClick={() => handlePhoneVerification(true)} className="text-xs text-primary disabled:text-muted-foreground">{cooldown ? `Resend in ${cooldown}s` : "Resend code"}</button>}
                                 {verifyPhoneMessage && <p role="status" className="text-xs text-muted-foreground">{verifyPhoneMessage}</p>}
                                 <div className="flex gap-3">
-                                    <button type="button" disabled={verifyPhoneBusy || (verifyPhoneSent ? verifyPhoneOtp.length !== 6 : !verifyPhonePassword)} onClick={handlePhoneVerification} className="text-sm font-medium text-primary disabled:opacity-50">{verifyPhoneBusy ? "Please wait..." : verifyPhoneSent ? "Confirm code" : "Send code"}</button>
-                                    <button type="button" disabled={verifyPhoneBusy} onClick={() => { setVerifyPhoneOpen(false); setVerifyPhoneSent(false); setVerifyPhonePassword(""); setVerifyPhoneOtp(""); setVerifyPhoneMessage(null); }} className="text-sm text-muted-foreground">Cancel</button>
+                                    <button type="button" disabled={verifyPhoneBusy || (challenge ? verifyPhoneOtp.length !== 6 : !verifyPhonePassword || !targetPhone)} onClick={() => handlePhoneVerification()} className="text-sm font-medium text-primary disabled:opacity-50">{verifyPhoneBusy ? "Please wait..." : challenge ? challenge.current_required ? "Verify and send next code" : "Confirm code" : "Send code"}</button>
+                                    <button type="button" disabled={verifyPhoneBusy} onClick={closeVerification} className="text-sm text-muted-foreground">Cancel</button>
                                 </div>
                             </div>}
                         </div>
