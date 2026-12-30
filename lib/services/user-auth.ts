@@ -152,7 +152,6 @@ export interface UserProfile {
 
 export interface UpdateProfilePayload {
     full_name?: string;
-    phone?: string;
     country?: string;
     avatar_asset_id?: string | null;
     billing_line1?: string | null;
@@ -202,19 +201,33 @@ export function updateMyProfile(
     });
 }
 
-export function sendPhoneVerification(password: string, accessToken: string): Promise<{ message: string }> {
-    return apiFetch<{ message: string }>("/auth/user/account/phone-verification/send", {
+export interface PhoneChallenge {
+    challenge_id: string;
+    current_required: boolean;
+    message: string;
+}
+
+export function sendPhoneVerification(password: string, phone: string, accessToken: string): Promise<PhoneChallenge> {
+    return apiFetch<PhoneChallenge>("/auth/user/account/phone-verification/send", {
         method: "POST",
         headers: { Authorization: `Bearer ${accessToken}` },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({ password, phone }),
     });
 }
 
-export function confirmPhoneVerification(otp: string, accessToken: string): Promise<UserProfile> {
-    return apiFetch<UserProfile>("/auth/user/account/phone-verification/confirm", {
+export function resendPhoneVerification(challenge_id: string, accessToken: string): Promise<PhoneChallenge> {
+    return apiFetch<PhoneChallenge>("/auth/user/account/phone-verification/resend", {
         method: "POST",
         headers: { Authorization: `Bearer ${accessToken}` },
-        body: JSON.stringify({ otp }),
+        body: JSON.stringify({ challenge_id }),
+    });
+}
+
+export function confirmPhoneVerification(challenge_id: string, otp: string, accessToken: string): Promise<UserProfile | PhoneChallenge> {
+    return apiFetch<UserProfile | PhoneChallenge>("/auth/user/account/phone-verification/confirm", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${accessToken}` },
+        body: JSON.stringify({ challenge_id, otp }),
     });
 }
 
