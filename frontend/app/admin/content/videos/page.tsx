@@ -2,6 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { generateScrubPreviews, getScrubStatuses } from "@/lib/api/services/videos";
+import { Button } from "@/components/ui/button";
 import { Plus, Search, CheckCircle2, AlertTriangle, Film, Clock, Trash2 } from "lucide-react";
 import {
     listVideos, listTrashVideos, deleteVideo,
@@ -157,6 +160,24 @@ export default function VideosPage() {
     // ── Filtered list ─────────────────────────────────────────────────────────
     const displayVideos = videos;
     const displayTrash = trash;
+    const queryClient = useQueryClient();
+    const previewIds = videos.filter(video => video.transcode_status === "complete").map(video => video.id);
+    const previews = useQuery({
+        queryKey: ["scrub-previews", previewIds],
+        queryFn: () => getScrubStatuses(previewIds),
+        enabled: tab !== "trash" && previewIds.length > 0,
+        refetchInterval: query => Object.values(query.state.data ?? {}).some(
+            job => job.status === "pending" || job.status === "processing",
+        ) ? TRANSCODE_POLL_INTERVAL : false,
+    });
+    const generate = useMutation({
+        mutationFn: generateScrubPreviews,
+        onSuccess: ({ queued }) => {
+            toast(queued ? `Queued ${queued} timeline preview ${queued === 1 ? "job" : "jobs"}` : "No missing previews to queue");
+            void queryClient.invalidateQueries({ queryKey: ["scrub-previews"] });
+        },
+        onError: () => toast("Could not queue timeline previews", false),
+    });
 
     return (
         <div className="p-6 space-y-6">
@@ -166,6 +187,13 @@ export default function VideosPage() {
                     <h1 className="text-xl font-bold text-foreground">Videos</h1>
                     <p className="text-sm text-muted-foreground mt-0.5">Manage your video content library</p>
                 </div>
+                {tab !== "trash" && (
+                    <Button variant="outline" className="ml-auto" disabled={generate.isPending} onClick={() => {
+                        if (window.confirm("Generate missing timeline thumbnails and retry failed jobs for the entire video library? This uses server resources and storage.")) generate.mutate(undefined);
+                    }}>
+                        <Film size={16} /> Generate Missing Thumbnails
+                    </Button>
+                )}
                 <Link
                     href="/admin/content/videos/new"
                     className="flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-semibold hover:brightness-110 transition-all"
@@ -251,6 +279,8 @@ export default function VideosPage() {
                                 <VideoCard
                                     key={video.id}
                                     video={video}
+                                    preview={previews.data?.[video.id]}
+                                    onGenerate={generate.isPending ? undefined : () => generate.mutate(video.id)}
                                     onDelete={() => setConfirmDelete(video)}
                                     onStatusChange={handleStatusChange}
                                 />

@@ -10,6 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import get_db
 from app.core.dependencies import get_current_client_admin, get_current_client_admin_with_active_plan
 from app.core.storage import media_display_url
+from app.core.scrub_jobs import enqueue_scrubs
+from app.models.client.content import ScrubJob
 from app.models.client.advertisement import Advertisement as AdvertisementModel
 from app.models.client.content import ContentPartner, ContentStatus, Category, EPGProgram, Video, video_categories as video_categories_table
 from app.schemas.client.content import BroadcastRights, VideoCreate, VideoOut, VideoThumbnails, VideoUpdate
@@ -192,6 +194,31 @@ async def _resolve_partner_id(partner_id: uuid.UUID | None, admin, db: AsyncSess
 
 
 # ─── List ─────────────────────────────────────────────────────────────────────
+
+@router.get("/scrub-previews")
+async def scrub_status(
+    ids: list[uuid.UUID] = Query(..., max_length=100),
+    db: AsyncSession = Depends(get_db),
+    admin=Depends(get_current_client_admin),
+):
+    rows = await db.execute(
+        select(Video.id, ScrubJob.status, ScrubJob.error).outerjoin(
+            ScrubJob, (ScrubJob.client_id == Video.client_id) & (ScrubJob.manifest == Video.hls_manifest_key),
+        ).where(Video.client_id == admin._client_id, Video.id.in_(ids), Video.deleted_at.is_(None), Video.hls_manifest_key.isnot(None))
+    )
+    return {str(row.id): {"status": row.status or "missing", "error": row.error} for row in rows}
+
+
+@router.post("/scrub-previews", status_code=202)
+async def generate_scrub_previews(
+    video_id: uuid.UUID | None = None,
+    db: AsyncSession = Depends(get_db),
+    admin=Depends(get_current_client_admin_with_active_plan),
+):
+    queued = await enqueue_scrubs(db, admin._client_id, video_id=video_id, retry=True)
+    await db.commit()
+    return {"queued": queued}
+
 
 @router.get("", response_model=list[VideoOut])
 async def list_videos(

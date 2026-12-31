@@ -2,6 +2,8 @@
 
 import { useState, useEffect } from "react";
 import Link from "next/link";
+import type { ScrubStatus } from "@/lib/api/services/videos";
+import { Button } from "@/components/ui/button";
 import { Pencil, Trash2, Clock, Globe, Loader2, CheckCircle2, AlertTriangle, RotateCcw, Play, Zap, ExternalLink } from "lucide-react";
 import { TOKEN_KEYS, type VideoOut } from "@/lib/api";
 import { getClientSlugFromAccessToken } from "@/lib/admin-auth";
@@ -13,6 +15,8 @@ import VideoPreviewModal from "./VideoPreviewModal";
 import { RegenerateHlsConfirm } from "./RegenerateHlsConfirm";
 
 export interface VideoCardProps {
+    preview?: ScrubStatus;
+    onGenerate?: () => void;
     video: VideoOut;
     onDelete: () => void;
     onStatusChange?: (id: string, status: VideoOut["transcode_status"]) => void;
@@ -92,7 +96,7 @@ function TranscodeBadge({ status, progress, errorMessage, onTranscode, retrying 
     return null;
 }
 
-export function VideoCard({ video, onDelete, onStatusChange }: VideoCardProps) {
+export function VideoCard({ video, onDelete, onStatusChange, preview, onGenerate }: VideoCardProps) {
     const languages = Array.isArray(video.language)
         ? video.language.join(", ")
         : video.language ?? null;
@@ -297,6 +301,20 @@ export function VideoCard({ video, onDelete, onStatusChange }: VideoCardProps) {
                     </div>
                 )}
 
+                {preview && transcodeStatus === "complete" && (
+                    <div className="flex items-center gap-2 text-xs text-muted-foreground" title={preview.error ?? undefined}>
+                        {preview.status === "missing" || preview.status === "failed" ? (
+                            <Button variant="outline" size="sm" disabled={!onGenerate} onClick={onGenerate}>
+                                {preview.status === "failed" ? <><RotateCcw size={14} /> Retry Failed Thumbnails</> : "Generate Thumbnails"}
+                            </Button>
+                        ) : (
+                            <>
+                                {preview.status === "complete" ? <CheckCircle2 size={14} /> : <Loader2 size={14} className="animate-spin" />}
+                                Timeline thumbnails: {preview.status}
+                            </>
+                        )}
+                    </div>
+                )}
                 {/* Actions */}
                 <div className="flex items-center gap-1 pt-2 border-t border-border mt-auto">
                     {/* Edit */}

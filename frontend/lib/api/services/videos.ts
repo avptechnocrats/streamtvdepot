@@ -198,6 +198,25 @@ const MAX_ADMIN_CONTENT_PAGE_SIZE = 100;
 
 // ─── Service functions ────────────────────────────────────────────────────────
 
+export type ScrubStatus = {
+    status: "missing" | "pending" | "processing" | "complete" | "failed";
+    error: string | null;
+};
+
+export async function getScrubStatuses(ids: string[]) {
+    const params = new URLSearchParams();
+    for (const id of ids) params.append("ids", id);
+    const { data } = await apiClient.get<Record<string, ScrubStatus>>(`${ENDPOINTS.admin.videos}/scrub-previews`, { params });
+    return data;
+}
+
+export async function generateScrubPreviews(videoId?: string) {
+    const { data } = await apiClient.post<{ queued: number }>(`${ENDPOINTS.admin.videos}/scrub-previews`, null, {
+        params: { video_id: videoId },
+    });
+    return data;
+}
+
 export async function listVideos(params: ListVideosParams = {}): Promise<VideoOut[]> {
     const safeParams = {
         ...params,

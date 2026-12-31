@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select, update
 
 from app.core.database import AsyncSessionLocal
+from app.core.scrub_jobs import queue_completed_video
 from app.core.mediaconvert import get_job_status, hls_manifest_s3_key, hls_manifest_url, invalidate_cloudfront_hls, is_preview_profile
 from app.models.client.content import MediaAssetRendition, TranscodeJob, Video
 from app.models.superadmin.demo_content import DemoContent
@@ -149,6 +150,8 @@ async def _poll_once() -> None:
                             )
                         )
 
+                    if video:
+                        await queue_completed_video(db, job_row.client_id, final_hls_key)
                     logger.info(
                         "Poller: job %s COMPLETE → rendition %s",
                         job_row.mediaconvert_job_id, output_id,
