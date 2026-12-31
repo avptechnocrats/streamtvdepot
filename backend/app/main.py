@@ -12,6 +12,7 @@ from app.api.v1.router import api_router
 from app.api.v1.admin.upload import configure_s3_cors
 from app.core.scheduler import schedule_jobs
 from app.core.transcode_poller import run_poller
+from app.core.scrub_jobs import run_scrub_worker
 from app.core.live_pipeline import run_live_poller
 from app.core import aws_credentials
 
@@ -32,12 +33,13 @@ async def lifespan(app: FastAPI):
     scheduler = schedule_jobs()
     app.state.scheduler = scheduler
     poller_task = asyncio.create_task(run_poller())
+    scrub_task = asyncio.create_task(run_scrub_worker())
     aws_refresh_task = asyncio.create_task(aws_credentials.run_refresher())
     live_poller_task = asyncio.create_task(run_live_poller())
     yield
 
     scheduler.shutdown(wait=False)
-    for task in (poller_task, aws_refresh_task, live_poller_task):
+    for task in (poller_task, scrub_task, aws_refresh_task, live_poller_task):
         task.cancel()
         try:
             await task

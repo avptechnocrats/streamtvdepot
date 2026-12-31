@@ -66,6 +66,9 @@ from starlette.concurrency import run_in_threadpool
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.drm import decrypt_key, verify_key_access_token
+from app.core.scrub_jobs import sprite_prefix
+from app.core.storage import get_s3_client
+from app.models.client.content import ScrubJob
 from app.core.episode_transcoding import EPISODE_PLAYBACK_PROFILES, series_readiness_filters
 from app.models.client.content import ContentStatus, Episode, MediaAssetRendition, Series, Video
 
@@ -575,6 +578,33 @@ async def proxy_trailer_sub_playlist(video_id: str, filename: str, db: AsyncSess
         media_type=_HLS_CONTENT_TYPE,
         headers={"Cache-Control": "no-store, no-cache"},
     )
+
+@router.get("/{video_id}/thumbnails/{filename}", response_class=Response)
+async def proxy_scrub_preview(video_id: str, filename: str, token: str | None = Query(None), db: AsyncSession = Depends(get_db)):
+    if not re.fullmatch(r"thumbnails\.vtt|sprite_[0-9]{4,6}\.webp", filename):
+        raise HTTPException(status_code=404, detail="Preview not found.")
+    video, manifest = await _get_active_video(video_id, token, db)
+    generation = await db.scalar(select(ScrubJob.generation).where(
+        ScrubJob.client_id == video.client_id, ScrubJob.manifest == manifest, ScrubJob.status == "complete",
+    ))
+    if not generation:
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
+    key = f"{sprite_prefix(manifest, generation)}/{filename}"
+
+    def read():
+        body = get_s3_client().get_object(Bucket=_hls_bucket(), Key=key)["Body"]
+        try:
+            return body.read()
+        finally:
+            body.close()
+
+    try:
+        data = await run_in_threadpool(read)
+    except (BotoCoreError, ClientError):
+        raise HTTPException(status_code=404, detail="Preview unavailable.") from None
+    return Response(data, media_type="text/vtt" if filename.endswith(".vtt") else "image/webp",
+                    headers={"Cache-Control": "private, no-store"})
+
 
 @router.get(
     "/{video_id}/manifest.m3u8",

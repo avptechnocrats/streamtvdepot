@@ -323,6 +323,16 @@ class Video(Base, UUIDMixin, TimestampMixin, ContentTagMixin):
 
 # ─── Transcode Job Log ────────────────────────────────────────────────────────
 
+class ScrubJob(Base):
+    __tablename__ = "scrub_jobs"
+    client_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), ForeignKey("clients.id", ondelete="CASCADE"), primary_key=True)
+    manifest: Mapped[str] = mapped_column(Text, primary_key=True)
+    status: Mapped[str] = mapped_column(String(16), index=True)
+    generation: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    error: Mapped[str | None] = mapped_column(Text)
+
+
 class TranscodeJob(Base, UUIDMixin, TimestampMixin):
     """
     Full audit log of every MediaConvert job attempt for a video.

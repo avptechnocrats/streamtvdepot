@@ -736,8 +736,6 @@ async def send_phone_verification(
 ):
     phone = payload.phone
     original = _login_phone(current_user)
-    if current_user.is_phone_verified and not original:
-        raise HTTPException(status_code=409, detail="Contact support to recover your current number.")
     if current_user.is_phone_verified and original == phone:
         raise HTTPException(status_code=409, detail="This phone number is already verified.")
     client_result = await db.execute(select(Client).where(Client.id == current_user.client_id, Client.is_active.is_(True)))
@@ -755,7 +753,7 @@ async def send_phone_verification(
             if not await _phone_available_for_user(db, current_user, phone):
                 raise HTTPException(status_code=409, detail="This phone number is already associated with another account. Contact support.")
             pending = {"phone": phone, "provider": credentials[0], "account_sid": credentials[1], "service_sid": credentials[3],
-                       "original": original, "verified": bool(current_user.is_phone_verified), "current_required": bool(current_user.is_phone_verified),
+                       "original": original, "verified": bool(current_user.is_phone_verified), "current_required": False,
                        "password_hash": hmac.new(settings.SECRET_KEY.encode(), current_user.hashed_password.encode(), hashlib.sha256).hexdigest()}
             return await _issue_phone_code(cache, key, client, credentials, pending)
     except (RedisError, OSError):

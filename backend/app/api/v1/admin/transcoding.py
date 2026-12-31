@@ -423,6 +423,8 @@ async def trigger_transcode(
     from app.core.mediaconvert import _hls_output_destination
     output_id = rendition_id or video_id
     output_prefix = _hls_output_destination(client_slug, output_id)
+    from app.core.scrub_jobs import invalidate_scrubs
+    await invalidate_scrubs(db, admin._client_id, hls_manifest_s3_key(client_slug, output_id))
 
     # Reuse the most recent job row for this video (e.g. on retry after failure)
     # rather than creating a new row every time the button is clicked.
@@ -858,6 +860,9 @@ async def mediaconvert_webhook(
                     drm_key_encrypted=rendition.drm_key_encrypted,
                 )
             )
+        if video:
+            from app.core.scrub_jobs import queue_completed_video
+            await queue_completed_video(db, client_id, manifest_key)
         if job_row:
             job_row.status = "complete"
             job_row.progress = 100
