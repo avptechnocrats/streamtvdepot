@@ -18,6 +18,7 @@ import {
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
 import { Skeleton } from "@/components/ui/skeleton";
+import PhoneField, { formatPhone, usePhoneField } from "@/components/PhoneField";
 import {
     getMyProfile,
     uploadMyAvatar,
@@ -59,7 +60,7 @@ export default function AccountClient() {
     const [verifyPhoneOpen, setVerifyPhoneOpen] = useState(false);
     const [verifyPhonePassword, setVerifyPhonePassword] = useState("");
     const [verifyPhoneOtp, setVerifyPhoneOtp] = useState("");
-    const [targetPhone, setTargetPhone] = useState("");
+    const targetPhone = usePhoneField();
     const [challenge, setChallenge] = useState<PhoneChallenge | null>(null);
     const [cooldown, setCooldown] = useState(0);
     useEffect(() => {
@@ -112,14 +113,15 @@ export default function AccountClient() {
         setVerifyPhoneOtp("");
         setVerifyPhonePassword("");
         setVerifyPhoneMessage(null);
-        setTargetPhone("");
+        targetPhone.reset();
     }
 
     async function handlePhoneVerification(resend = false) {
         if (!accessToken || verifyPhoneBusy) return;
-        const phone = targetPhone.replace(/[\s()-]/g, "");
-        if (!/^\+[1-9]\d{6,14}$/.test(phone)) {
-            setVerifyPhoneMessage("Include the country code, for example +12025550123.");
+        const phone = targetPhone.number;
+        if (!challenge && !targetPhone.validate()) return;
+        if (!challenge && profile?.is_phone_verified && phone === profile.phone) {
+            setVerifyPhoneMessage("This number is already verified. Enter a different number.");
             return;
         }
         setVerifyPhoneBusy(true);
@@ -636,22 +638,30 @@ export default function AccountClient() {
                         <Phone size={16} className="text-muted-foreground shrink-0" />
                         <div className="min-w-0 flex-1">
                             <p className="text-xs text-muted-foreground">Phone number</p>
-                            <p className="text-sm font-medium text-foreground">{profile.phone || "–"}</p>
-                            {profile.phone && <p className="text-xs text-muted-foreground">{profile.is_phone_verified ? "Verified" : "Not verified"}</p>}
-                            {!verifyPhoneOpen && <button type="button" onClick={() => { setTargetPhone(profile.is_phone_verified ? "" : profile.phone ?? ""); setVerifyPhoneOpen(true); }} className="mt-2 text-sm text-primary">{profile.is_phone_verified ? "Change phone" : profile.phone ? "Verify or change phone" : "Add phone"}</button>}
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                <p className="text-sm font-medium text-foreground">{profile.phone ? formatPhone(profile.phone) : "–"}</p>
+                                {profile.phone && profile.is_phone_verified && (
+                                    <span className="inline-flex items-center gap-1 text-xs text-emerald-600 bg-emerald-500/10 border border-emerald-500/20 rounded-full px-2.5 py-0.5">
+                                        <CheckCircle2 size={10} aria-hidden="true" />
+                                        Verified
+                                    </span>
+                                )}
+                            </div>
+                            {profile.phone && !profile.is_phone_verified && <p className="text-xs text-muted-foreground">Not verified</p>}
+                            {!verifyPhoneOpen && <button type="button" onClick={() => { targetPhone.reset(profile.is_phone_verified ? "" : profile.phone ?? "", profile.country); setVerifyPhoneOpen(true); }} className="mt-2 text-sm text-primary">{profile.is_phone_verified ? "Change phone" : profile.phone ? "Verify or change phone" : "Add phone"}</button>}
                             {verifyPhoneOpen && <div className="mt-3 max-w-sm space-y-2">
                                 {!challenge && <>
-                                    <label htmlFor="target-phone" className="block text-xs font-medium">Number to verify</label>
-                                    <input id="target-phone" type="tel" autoComplete="tel" disabled={verifyPhoneBusy} value={targetPhone} onChange={event => setTargetPhone(event.target.value)} placeholder="+1 202 555 0123" className="w-full h-10 text-sm px-3 rounded-lg border border-border bg-background" />
+                                    <label htmlFor="target-phone" className="block text-xs font-medium">{profile.is_phone_verified ? "New phone number" : "Number to verify"}</label>
+                                    <PhoneField id="target-phone" field={targetPhone} disabled={verifyPhoneBusy} required compact />
+                                    <p className="text-xs leading-5 text-muted-foreground">Enter your account password to get a 6-digit code by text.{profile.is_phone_verified && " We'll send it only to your new number. Your current number stays active until you confirm the code."}</p>
                                 </>}
-                                {profile.is_phone_verified && !challenge && <p className="text-xs text-muted-foreground">Verify your current number, then the new number. If you no longer have access, contact support.</p>}
                                 {challenge && <p role="status" className="text-xs text-muted-foreground">{challenge.message}</p>}
                                 <label htmlFor="verify-phone-input" className="block text-xs font-medium">{challenge ? challenge.current_required ? "Current number code" : "Phone verification code" : "Current password"}</label>
                                 <input key={challenge?.challenge_id ?? "password"} id="verify-phone-input" disabled={verifyPhoneBusy} type={challenge ? "text" : "password"} inputMode={challenge ? "numeric" : undefined} autoComplete={challenge ? "one-time-code" : "current-password"} value={challenge ? verifyPhoneOtp : verifyPhonePassword} onChange={(event) => challenge ? setVerifyPhoneOtp(event.target.value.replace(/\D/g, "").slice(0, 6)) : setVerifyPhonePassword(event.target.value)} className="w-full h-10 text-sm px-3 rounded-lg border border-border bg-background" />
                                 {challenge && <button type="button" disabled={verifyPhoneBusy || cooldown > 0} onClick={() => handlePhoneVerification(true)} className="text-xs text-primary disabled:text-muted-foreground">{cooldown ? `Resend in ${cooldown}s` : "Resend code"}</button>}
                                 {verifyPhoneMessage && <p role="status" className="text-xs text-muted-foreground">{verifyPhoneMessage}</p>}
                                 <div className="flex gap-3">
-                                    <button type="button" disabled={verifyPhoneBusy || (challenge ? verifyPhoneOtp.length !== 6 : !verifyPhonePassword || !targetPhone)} onClick={() => handlePhoneVerification()} className="text-sm font-medium text-primary disabled:opacity-50">{verifyPhoneBusy ? "Please wait..." : challenge ? challenge.current_required ? "Verify and send next code" : "Confirm code" : "Send code"}</button>
+                                    <button type="button" disabled={verifyPhoneBusy || (challenge ? verifyPhoneOtp.length !== 6 : !verifyPhonePassword || !targetPhone.value)} onClick={() => handlePhoneVerification()} className="text-sm font-medium text-primary disabled:opacity-50">{verifyPhoneBusy ? "Please wait..." : challenge ? challenge.current_required ? "Verify and send next code" : "Confirm code" : "Send verification code"}</button>
                                     <button type="button" disabled={verifyPhoneBusy} onClick={closeVerification} className="text-sm text-muted-foreground">Cancel</button>
                                 </div>
                             </div>}

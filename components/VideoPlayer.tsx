@@ -35,6 +35,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { RotateCcw, RotateCw, Play, Pause, Volume2, VolumeX, Maximize, Minimize, X, ChevronLeft, PictureInPicture2, Settings, Check } from "lucide-react";
 import videojs from "video.js";
+import { createScrubPreview } from "./scrubPreview";
 import { authorizePlaybackRequest } from "@/lib/playback-authorization";
 import { PlaybackAnalytics, type AnalyticsContentType } from "@/lib/playback-analytics";
 import type Player from "video.js/dist/types/player";
@@ -323,7 +324,7 @@ export default function VideoPlayer({
         };
     }, [analyticsId, analyticsType]);
     const inactivityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const progressRef = useRef<HTMLDivElement>(null);
+    const dragPointer = useRef<number | null>(null);
     const wrapperRef = useRef<HTMLDivElement>(null);
     const videoElRef = useRef<HTMLVideoElement | null>(null);
     const qualityMenuRef = useRef<HTMLDivElement>(null);
@@ -354,7 +355,9 @@ export default function VideoPlayer({
         if (!immersiveControls) return;
         setControlsVisible(true);
         if (inactivityTimerRef.current) clearTimeout(inactivityTimerRef.current);
-        inactivityTimerRef.current = setTimeout(() => setControlsVisible(false), 3000);
+        inactivityTimerRef.current = setTimeout(() => {
+            if (dragPointer.current === null) setControlsVisible(false);
+        }, 3000);
     }, [immersiveControls]);
 
     useEffect(() => {
@@ -422,14 +425,6 @@ export default function VideoPlayer({
         setShowQualityMenu(false);
     }, []);
 
-    const handleProgressClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-        if (!allowSeeking) return;
-        if (!progressRef.current || !playerRef.current) return;
-        const rect = progressRef.current.getBoundingClientRect();
-        const ratio = Math.max(0, Math.min((e.clientX - rect.left) / rect.width, 1));
-        playerRef.current.currentTime(ratio * (playerRef.current.duration() ?? 0));
-    }, [allowSeeking]);
-
     const fmtTime = (s: number) => {
         const h = Math.floor(s / 3600);
         const m = Math.floor((s % 3600) / 60);
@@ -495,6 +490,7 @@ export default function VideoPlayer({
         // Mode's mount→unmount→mount cycle disposes exactly its own player and
         // never leaves an orphaned instance whose IMA/DOM teardown then throws.
         let localPlayer: ExtendedPlayer | null = null;
+        let removeScrubbing: (() => void) | undefined;
 
         const init = async () => {
             // Load all plugins on the client only (avoids SSR issues)
@@ -779,6 +775,67 @@ export default function VideoPlayer({
             const isPlayingAd = () => (player as Player & {
                 ads?: { isInAdMode?: () => boolean };
             }).ads?.isInAdMode?.() ?? false;
+            const host = immersiveControls ? wrapperRef.current : player.el() as HTMLElement;
+            if (allowSeeking && host) {
+                let preview: ReturnType<typeof createScrubPreview> | undefined;
+                let previewSrc: string | undefined;
+                const reset = () => {
+                    dragPointer.current = null;
+                    preview?.dispose();
+                    preview = undefined;
+                };
+                const preparePreview = () => {
+                    if (!preview || previewSrc !== authorizationRef.current) {
+                        preview?.dispose();
+                        previewSrc = authorizationRef.current;
+                        preview = createScrubPreview(host, previewSrc, isHls, resolvedDrmToken);
+                    }
+                    return preview;
+                };
+                player.on("loadedmetadata", () => {
+                    if (!isPlayingAd() && isHls && Number.isFinite(player.duration())) preparePreview();
+                });
+                const handlePointer = (event: PointerEvent) => {
+                    if (!event.isPrimary || isPlayingAd()) return;
+                    const bar = (event.target as Element).closest<HTMLElement>(immersiveControls ? ".vp-progress" : ".vjs-progress-holder");
+                    const dragging = dragPointer.current === event.pointerId;
+                    if (event.type === "pointercancel" || event.type === "lostpointercapture" || event.type === "pointerleave" || !bar) {
+                        if (event.type === "pointerleave" && dragging) return;
+                        if (dragging) dragPointer.current = null;
+                        preview?.hide();
+                        return;
+                    }
+                    const duration = player.duration() ?? 0;
+                    const rect = bar.getBoundingClientRect();
+                    if (!Number.isFinite(duration) || duration <= 0 || !rect.width) return;
+                    const offset = Math.max(0, Math.min(event.clientX - rect.left, rect.width));
+                    const seconds = duration * offset / rect.width;
+                    if (event.type === "pointerup") {
+                        if (dragging) {
+                            dragPointer.current = null;
+                            player.currentTime(seconds);
+                            revealControls();
+                        }
+                        preview?.hide();
+                        return;
+                    }
+                    if (event.type === "pointerdown" && immersiveControls && event.button === 0) {
+                        bar.setPointerCapture(event.pointerId);
+                        dragPointer.current = event.pointerId;
+                    }
+                    preparePreview().show(seconds, fmtTime(seconds), rect.left + offset, rect.top);
+                };
+                const events = ["pointermove", "pointerdown", "pointerup", "pointercancel", "pointerleave", "lostpointercapture"] as const;
+                for (const name of events) host.addEventListener(name, handlePointer);
+                player.on(["adstart", "loadstart"], reset);
+                player.on("userinactive", () => {
+                    if (dragPointer.current === null) preview?.hide();
+                });
+                removeScrubbing = () => {
+                    for (const name of events) host.removeEventListener(name, handlePointer);
+                    reset();
+                };
+            }
             player.on("playing", () => { if (!isPlayingAd()) analyticsRef.current?.play(); });
             player.on("waiting", () => { if (!isPlayingAd()) analyticsRef.current?.wait(); });
             player.on("pause", () => analyticsRef.current?.pause());
@@ -812,6 +869,7 @@ export default function VideoPlayer({
 
         return () => {
             cancelled = true;
+            removeScrubbing?.();
             const player = localPlayer;
             localPlayer = null;
             if (playerRef.current === player) playerRef.current = null;
@@ -1026,9 +1084,7 @@ export default function VideoPlayer({
                         {/* Seekable progress bar */}
                         {allowSeeking && (
                             <div
-                                ref={progressRef}
                                 className="vp-progress"
-                                onClick={handleProgressClick}
                             >
                                 <div className="vp-progress-track" />
                                 <div className="vp-progress-buf" style={{ width: `${bufferedPct}%` }} />

@@ -7,6 +7,7 @@ import { AlertCircle, ArrowLeft, Clapperboard, Eye, EyeOff, Film, Loader2, MailC
 import { signIn, getSession } from "next-auth/react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import PhoneField, { usePhoneField } from "@/components/PhoneField";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/hooks/use-auth";
@@ -40,7 +41,7 @@ export default function LoginForm({ initialSocialAuthConfig }: { initialSocialAu
     const googleEnabled = initialSocialAuthConfig?.google?.enabled === true;
     const phoneLoginEnabled = initialSocialAuthConfig?.phone_login_enabled === true;
     const [loginMode, setLoginMode] = useState<"email" | "phone">("email");
-    const [phone, setPhone] = useState("");
+    const phone = usePhoneField();
     const [challenge, setChallenge] = useState<LoginChallenge | null>(null);
     const [loginOtp, setLoginOtp] = useState("");
 
@@ -89,15 +90,10 @@ export default function LoginForm({ initialSocialAuthConfig }: { initialSocialAu
     async function handlePhoneSubmit(e: React.FormEvent) {
         e.preventDefault();
         setError(null);
-        const normalized = phone.trim().replace(/[\s()-]/g, "");
-        if (!/^\+[1-9][0-9]{6,14}$/.test(normalized)) {
-            setError("Enter a phone number with its country code, such as +12025550123.");
-            return;
-        }
+        if (!phone.validate()) return;
         setLoading(true);
         try {
-            const result = await userSendPhoneOtp(normalized);
-            setPhone(normalized);
+            const result = await userSendPhoneOtp(phone.number);
             setChallenge(result);
         } catch (err) {
             setError(err instanceof Error ? err.message : "Phone sign-in failed.");
@@ -110,7 +106,7 @@ export default function LoginForm({ initialSocialAuthConfig }: { initialSocialAu
         setError(null);
         setLoading(true);
         try {
-            const result = loginMode === "phone" ? await userSendPhoneOtp(phone) : await userLogin({ email, password });
+            const result = loginMode === "phone" ? await userSendPhoneOtp(phone.number) : await userLogin({ email, password });
             setChallenge(result);
             setLoginOtp("");
         } catch (err) {
@@ -424,7 +420,7 @@ export default function LoginForm({ initialSocialAuthConfig }: { initialSocialAu
                     </form> : <form onSubmit={handlePhoneSubmit} className="space-y-5">
                         <div className="space-y-2">
                             <Label htmlFor="phone">Phone number</Label>
-                            <Input id="phone" type="tel" autoComplete="tel" placeholder="+12025550123" value={phone} disabled={loading} onChange={(event) => setPhone(event.target.value)} required className="h-12" />
+                            <PhoneField id="phone" field={phone} disabled={loading} required />
                         </div>
                         {error && <div role="alert" className="flex items-start gap-2 text-sm text-destructive bg-destructive/10 border border-destructive/20 rounded-lg px-3 py-2.5"><AlertCircle size={16} className="mt-0.5 shrink-0" />{error}</div>}
                         <Button type="submit" className="w-full h-12 text-base font-semibold" disabled={loading}>

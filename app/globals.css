@@ -885,7 +885,35 @@
 }
 
 /* Progress / seek bar */
+.vp-scrub-preview {
+    position: absolute;
+    z-index: 20;
+    pointer-events: none;
+    transform: translateX(-50%);
+    width: min(160px, 35%);
+    overflow: hidden;
+    border: 1px solid rgb(255 255 255 / 45%);
+    border-radius: 6px;
+    background: #101010;
+    color: white;
+    text-align: center;
+    font: 600 13px/24px sans-serif;
+    font-variant-numeric: tabular-nums;
+}
+
+.vp-scrub-preview canvas:not([hidden]) {
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    object-fit: contain;
+}
+
+.video-js:has(.vp-scrub-preview:not([hidden])) .vjs-mouse-display {
+    display: none;
+}
+
 .vp-progress {
+    touch-action: none;
     position: relative;
     height: 22px;
     cursor: pointer;
