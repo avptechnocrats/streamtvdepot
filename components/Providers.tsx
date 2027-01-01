@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { isAxiosError } from "axios";
 import { SessionProvider } from "next-auth/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Toaster as Sonner } from "@/components/ui/sonner";
@@ -45,8 +46,17 @@ interface ProvidersProps {
     initialSiteSettings: PublicSiteSettings | null;
 }
 
+/** Retrying a 4xx only delays the "not found" or "no access" screen. */
+function shouldRetry(failureCount: number, error: unknown): boolean {
+    const status = isAxiosError(error) ? error.response?.status : undefined;
+    if (status && status >= 400 && status < 500 && status !== 408 && status !== 429) return false;
+    return failureCount < 2;
+}
+
 export default function Providers({ children, initialTheme, initialSiteSettings }: ProvidersProps) {
-    const [queryClient] = useState(() => new QueryClient());
+    const [queryClient] = useState(() => new QueryClient({
+        defaultOptions: { queries: { staleTime: 30_000, retry: shouldRetry } },
+    }));
     const theme = THEMES.find((item) => item.id === initialTheme?.theme_id);
     const initialPrefs = initialTheme ? resolveInitialPrefs(initialTheme, theme) : undefined;
 

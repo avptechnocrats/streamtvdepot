@@ -25,6 +25,35 @@ const PREVIEW_SUFFIX = process.env.PREVIEW_BASE_DOMAIN
     : null;
 const TENANT_REDIRECT_URL = "https://streamtvdepot.com/";
 
+const UPSTREAM_TIMEOUT_MS = 20_000;
+const TENANT_CHECK_TIMEOUT_MS = 3_000;
+const TENANT_CHECK_TTL_MS = 60_000;
+/** Slugs come from the hostname, so the cache is capped against made-up subdomains. */
+const TENANT_CACHE_MAX = 500;
+const tenantCache = new Map<string, { exists: boolean; expires: number }>();
+
+async function tenantExists(slug: string): Promise<boolean> {
+    const cached = tenantCache.get(slug);
+    if (cached && cached.expires > Date.now()) return cached.exists;
+    const check = await fetch(`${BACKEND}/public/site-settings?slug=${encodeURIComponent(slug)}`, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(TENANT_CHECK_TIMEOUT_MS),
+    });
+    const exists = check.status !== 404;
+    if (check.ok || !exists) {
+        if (tenantCache.size >= TENANT_CACHE_MAX) tenantCache.clear();
+        tenantCache.set(slug, { exists, expires: Date.now() + TENANT_CHECK_TTL_MS });
+    }
+    return exists;
+}
+
+function upstreamUnavailable() {
+    return NextResponse.json(
+        { detail: "The service is temporarily unavailable. Please try again." },
+        { status: 502, headers: { "Cache-Control": "no-store" } },
+    );
+}
+
 // ── Slug resolution ───────────────────────────────────────────────────────────
 
 function resolveSlug(request: NextRequest): string | null {
@@ -113,33 +142,38 @@ export async function middleware(request: NextRequest) {
         const authorization = episodePlayback || upstreamPath === "playback-analytics" ? request.headers.get("Authorization") : null;
         if (authorization) upstreamHeaders.Authorization = authorization;
 
-        const upstream = await fetch(
-            `${BACKEND}/public/${upstreamPath}?${searchParams.toString()}`,
-            {
-                method: request.method,
-                headers: upstreamHeaders,
-                body: request.method === "GET" || request.method === "HEAD"
-                    ? undefined
-                    : await request.text(),
-                cache: "no-store",
-            },
-        );
-
-        if (upstreamPath === "site-logo") {
-            return new NextResponse(await upstream.arrayBuffer(), {
-                status: upstream.status,
-                headers: {
-                    "Content-Type": upstream.headers.get("Content-Type") || "application/octet-stream",
-                    "Cache-Control": "no-store",
+        const requestBody = request.method === "GET" || request.method === "HEAD" ? undefined : await request.text();
+        try {
+            const upstream = await fetch(
+                `${BACKEND}/public/${upstreamPath}?${searchParams.toString()}`,
+                {
+                    method: request.method,
+                    headers: upstreamHeaders,
+                    body: requestBody,
+                    cache: "no-store",
+                    signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
                 },
-            });
-        }
+            );
 
-        const body = await upstream.text();
-        return new NextResponse(body, {
-            status: upstream.status,
-            headers: { "Content-Type": "application/json", "Cache-Control": "no-store, private" },
-        });
+            if (upstreamPath === "site-logo") {
+                return new NextResponse(await upstream.arrayBuffer(), {
+                    status: upstream.status,
+                    headers: {
+                        "Content-Type": upstream.headers.get("Content-Type") || "application/octet-stream",
+                        "Cache-Control": "no-store",
+                    },
+                });
+            }
+
+            // A 204 response must not carry a body, not even an empty string.
+            const body = upstream.status === 204 ? null : await upstream.text();
+            return new NextResponse(body, {
+                status: upstream.status,
+                headers: { "Content-Type": "application/json", "Cache-Control": "no-store, private" },
+            });
+        } catch {
+            return upstreamUnavailable();
+        }
     }
 
     // ── Auth proxy ────────────────────────────────────────────────────────────
@@ -203,34 +237,34 @@ export async function middleware(request: NextRequest) {
             ? { ...body, client_slug: slug }
             : body;
 
-        const upstream = await fetch(`${BACKEND}/auth/user/${backendSegment}`, {
-            method: "POST",
-            headers,
-            body: JSON.stringify(payload),
-        });
+        try {
+            const upstream = await fetch(`${BACKEND}/auth/user/${backendSegment}`, {
+                method: "POST",
+                headers,
+                body: JSON.stringify(payload),
+                signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+            });
 
-        // change-password returns 204 No Content
-        if (upstream.status === 204) {
-            return new NextResponse(null, { status: 204 });
+            // change-password returns 204 No Content
+            if (upstream.status === 204) {
+                return new NextResponse(null, { status: 204 });
+            }
+
+            const data = await upstream.text();
+            return new NextResponse(data, {
+                status: upstream.status,
+                headers: { "Content-Type": "application/json", "Cache-Control": "no-store, private" },
+            });
+        } catch {
+            return upstreamUnavailable();
         }
-
-        const data = await upstream.text();
-        return new NextResponse(data, {
-            status: upstream.status,
-            headers: { "Content-Type": "application/json" },
-        });
     }
 
     // ── Preview tenant guard ────────────────────────────────────────────────
     // In preview multi-tenant mode, redirect unknown tenants to the main site.
     if (!CLIENT_SLUG && isPreviewHost && slug) {
         try {
-            const check = await fetch(`${BACKEND}/public/site-settings?slug=${slug}`, {
-                headers: { "Content-Type": "application/json" },
-                cache: "no-store",
-            });
-
-            if (check.status === 404) {
+            if (!await tenantExists(slug)) {
                 return NextResponse.redirect(TENANT_REDIRECT_URL, 307);
             }
         } catch {

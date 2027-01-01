@@ -132,7 +132,7 @@ export default function NotificationsDropdown({ scrolled }: NotificationsDropdow
     const qc = useQueryClient();
 
     const { data: unreadCount = 0 } = useQuery({
-        queryKey: ["notifications-unread-count"],
+        queryKey: ["notifications-unread-count", user?.id],
         queryFn: fetchUnreadCount,
         enabled: !!user,
         // Poll every 60 seconds for new notifications
@@ -141,7 +141,7 @@ export default function NotificationsDropdown({ scrolled }: NotificationsDropdow
     });
 
     const { data: notifications = [], isLoading } = useQuery({
-        queryKey: ["notifications"],
+        queryKey: ["notifications", user?.id],
         queryFn: () => fetchNotifications({ page_size: 30 }),
         enabled: !!user,
         staleTime: 30_000,

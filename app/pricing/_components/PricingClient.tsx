@@ -9,6 +9,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { getUserCountry, setSelectedCountry, getCountryName } from "@/lib/services/geolocation";
 import { PricingHeaderWithCountry } from "@/components/CountrySelector";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { safeReturnTo } from "@/lib/return-to";
 
 type BillingTab = "monthly" | "yearly" | "others";
 
@@ -219,7 +220,7 @@ export default function PricingClient() {
     const plansRailRef = useRef<HTMLDivElement | null>(null);
     const router = useRouter();
     const searchParams = useSearchParams();
-    const returnTo = searchParams.get("returnTo") ?? "/";
+    const returnTo = safeReturnTo(searchParams.get("returnTo"));
     const { user } = useAuth();
     const freePlans = plans.filter(plan => plan.price === 0);
     const paidPlans = plans.filter(plan => plan.price !== 0);

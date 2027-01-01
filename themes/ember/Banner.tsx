@@ -67,7 +67,7 @@ export default function Banner() {
     const router = useRouter();
     const queryClient = useQueryClient();
     const { data: watchlist = [] } = useQuery({
-        queryKey: ["watchlist"],
+        queryKey: ["watchlist", user?.id],
         queryFn: getWatchlist,
         enabled: !!user,
         staleTime: 60_000,

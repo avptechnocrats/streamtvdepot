@@ -1,4 +1,3 @@
-import type { Metadata } from "next";
 import { defaultShouldDehydrateQuery, dehydrate, HydrationBoundary, QueryClient } from "@tanstack/react-query";
 import ThemeRenderer from "@/components/ThemeRenderer";
 import { fetchHomeBanners, fetchHomeChannels, fetchHomeRows, fetchHomeVideos, fetchVideoCategories } from "@/lib/server/storefront";
@@ -12,11 +11,6 @@ const HERO_BUDGET_MS = 1500;
 const ROWS_BUDGET_MS = 300;
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-
-export const metadata: Metadata = {
-    title: "Home",
-    description: "Watch the latest movies, TV shows and live channels on StreamTVDepot.",
-};
 
 export default async function HomePage() {
     const queryClient = new QueryClient({

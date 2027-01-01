@@ -6,6 +6,7 @@ import { useParams } from "next/navigation";
 import { ChevronDown, Loader2 } from "lucide-react";
 import { createContactSubmission, getPlatformContent, getPublicPage, type ContactFormField } from "@/lib/services";
 import ManagedBannerSlot, { usePageBanners } from "@/components/ManagedBannerSlot";
+import { sanitizeHtml } from "@/lib/sanitize-html";
 
 const fieldClass = "h-11 w-full rounded-md border border-slate-300 bg-white px-3.5 text-sm text-slate-950 outline-none transition placeholder:text-slate-400 focus:border-primary focus:ring-2 focus:ring-primary/15";
 const staticPageTitleClass = "text-3xl font-semibold leading-tight text-slate-950 sm:text-4xl";
@@ -71,7 +72,7 @@ function PlatformContentPage({ slug }: { slug: string }) {
                             {content.body && (
                                 <div
                                     className="prose prose-sm max-w-none prose-headings:font-semibold prose-headings:text-slate-950 prose-p:leading-7 prose-p:text-slate-600 prose-a:font-medium prose-a:text-primary prose-strong:text-slate-900 sm:prose-base"
-                                    dangerouslySetInnerHTML={{ __html: content.body }}
+                                    dangerouslySetInnerHTML={{ __html: sanitizeHtml(content.body) }}
                                 />
                             )}
                         </div>
@@ -84,7 +85,7 @@ function PlatformContentPage({ slug }: { slug: string }) {
                         {content.body && (
                             <div
                                 className="prose prose-sm mt-8 max-w-none prose-headings:text-slate-950 prose-p:text-slate-700 prose-a:text-blue-700 sm:prose-base"
-                                dangerouslySetInnerHTML={{ __html: content.body }}
+                                dangerouslySetInnerHTML={{ __html: sanitizeHtml(content.body) }}
                             />
                         )}
                     <div className="mt-12 space-y-10">
@@ -110,7 +111,7 @@ function PlatformContentPage({ slug }: { slug: string }) {
                                             <div className="mb-4 rounded-lg border-l-2 border-primary/50 bg-slate-50 px-4 py-3 sm:px-5">
                                                 <div
                                                     className="prose prose-sm max-w-none leading-6 text-slate-700 prose-p:my-2 prose-a:text-primary prose-strong:text-slate-900"
-                                                    dangerouslySetInnerHTML={{ __html: item.answer }}
+                                                    dangerouslySetInnerHTML={{ __html: sanitizeHtml(item.answer) }}
                                                 />
                                             </div>
                                         </details>
@@ -174,7 +175,7 @@ export default function PublicPage() {
                 {page.body && (
                     <div
                         className="prose prose-base mt-8 max-w-none prose-headings:font-semibold prose-headings:tracking-tight prose-headings:text-slate-950 prose-h2:mt-12 prose-h2:border-b prose-h2:border-slate-200 prose-h2:pb-3 prose-h3:mt-8 prose-h3:text-lg sm:prose-h3:text-xl sm:prose-h3:leading-8 prose-p:my-4 prose-p:leading-7 prose-p:text-slate-600 prose-a:font-medium prose-strong:text-slate-900 prose-li:my-2 prose-li:leading-7 prose-li:text-slate-600 prose-blockquote:border-primary/40 prose-blockquote:text-slate-600 prose-hr:border-slate-200 sm:prose-lg"
-                        dangerouslySetInnerHTML={{ __html: page.body }}
+                        dangerouslySetInnerHTML={{ __html: sanitizeHtml(page.body) }}
                     />
                 )}
                 {isSeries && <ManagedBannerSlot page="/series" position="middle_2" inset />}

@@ -24,12 +24,10 @@ interface UseContentAccessResult {
     refresh: () => void;
 }
 
+const NO_ACCESS: ContentAccess = { has_access: false, access_type: null, expires_at: null };
+
 export function useContentAccess(contentId: string | null | undefined): UseContentAccessResult {
-    const [result, setResult] = useState<ContentAccess>({
-        has_access: false,
-        access_type: null,
-        expires_at: null,
-    });
+    const [result, setResult] = useState<ContentAccess>(NO_ACCESS);
     const [loading, setLoading] = useState(false);
     const [epoch, setEpoch] = useState(0);
 
@@ -46,6 +44,9 @@ export function useContentAccess(contentId: string | null | undefined): UseConte
     useEffect(() => {
         // Mark this key as started immediately so subsequent renders see loading=true
         lastStartedKeyRef.current = contentId ? `${contentId}:${epoch}` : "";
+        // Never carry the previous title's or viewer's entitlement over to this one.
+        setResult(NO_ACCESS);
+        setLoading(false);
 
         if (!contentId) return;
 
@@ -56,13 +57,15 @@ export function useContentAccess(contentId: string | null | undefined): UseConte
                 : null;
         if (!token) return;
 
+        let cancelled = false;
         setLoading(true);
         checkContentAccess(contentId)
-            .then(setResult)
+            .then((access) => { if (!cancelled) setResult(access); })
             .catch(() => {
                 /* treat errors as no access */
             })
-            .finally(() => setLoading(false));
+            .finally(() => { if (!cancelled) setLoading(false); });
+        return () => { cancelled = true; };
     }, [contentId, epoch]);
 
     return {

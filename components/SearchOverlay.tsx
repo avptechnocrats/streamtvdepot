@@ -2,10 +2,11 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
-import { Search, X, Film, Tv, Loader2 } from "lucide-react";
+import { Search, X, Film, Tv, Loader2, Clapperboard } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { listVideos, type VideoOut } from "@/lib/services/videos";
 import { listLiveTvChannels, type LiveTvChannelOut } from "@/lib/services/live-tv";
+import { fetchSeriesPage, type SeriesItem } from "@/lib/services/series";
 
 interface SearchOverlayProps {
     open: boolean;
@@ -36,6 +37,33 @@ function VideoResult({ video, onClose }: { video: VideoOut; onClose: () => void 
             <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium text-foreground truncate">{video.title}</p>
                 <p className="text-xs text-muted-foreground mt-0.5 capitalize">{video.access_type.replace("_", " ")}</p>
+            </div>
+        </button>
+    );
+}
+
+function SeriesResult({ series, onClose }: { series: SeriesItem; onClose: () => void }) {
+    const router = useRouter();
+    const thumb = series.thumbnails?.video_w_thumbnail || series.thumbnails?.video_h_thumbnail || series.thumbnail_url;
+
+    function go() {
+        onClose();
+        router.push(`/series/${series.id}`);
+    }
+
+    return (
+        <button
+            onClick={go}
+            className="flex items-center gap-3 w-full px-3 py-2.5 rounded-lg hover:bg-surface-hover transition-colors text-left"
+        >
+            <div className="w-12 h-16 rounded-md overflow-hidden bg-secondary shrink-0">
+                {thumb
+                    ? <img src={thumb} alt="" className="w-full h-full object-cover" />
+                    : <div className="w-full h-full flex items-center justify-center"><Clapperboard size={16} className="text-muted-foreground" /></div>}
+            </div>
+            <div className="flex-1 min-w-0">
+                <p className="text-sm font-medium text-foreground truncate">{series.title}</p>
+                {series.genre && <p className="text-xs text-muted-foreground mt-0.5 truncate">{series.genre}</p>}
             </div>
         </button>
     );
@@ -114,19 +142,28 @@ export default function SearchOverlay({ open, onClose }: SearchOverlayProps) {
         staleTime: 30_000,
     });
 
-    const { data: channels, isFetching: fetchingChannels } = useQuery({
-        queryKey: ["search-channels", debouncedQuery],
-        queryFn: () => listLiveTvChannels({ page_size: 3 }),
+    const { data: series, isFetching: fetchingSeries } = useQuery({
+        queryKey: ["search-series", debouncedQuery],
+        queryFn: ({ signal }) => fetchSeriesPage(1, { search: debouncedQuery }, signal),
         enabled,
         staleTime: 30_000,
+        select: (data) => data.items.slice(0, 5),
+    });
+
+    // The API has no channel search, so filter the list shared with the TV pages.
+    const { data: channels, isFetching: fetchingChannels } = useQuery({
+        queryKey: ["live-tv-channels-watch-regions"],
+        queryFn: () => listLiveTvChannels({ page_size: 100 }),
+        enabled,
+        staleTime: 60_000,
         select: (data) =>
             data.filter((c) =>
                 c.title.toLowerCase().includes(debouncedQuery.toLowerCase())
-            ),
+            ).slice(0, 5),
     });
 
-    const isSearching = fetchingVideos || fetchingChannels;
-    const hasResults = (videos?.length ?? 0) > 0 || (channels?.length ?? 0) > 0;
+    const isSearching = fetchingVideos || fetchingSeries || fetchingChannels;
+    const hasResults = (videos?.length ?? 0) > 0 || (series?.length ?? 0) > 0 || (channels?.length ?? 0) > 0;
     const showEmpty = enabled && !isSearching && !hasResults;
 
     if (!open) return null;
@@ -150,6 +187,7 @@ export default function SearchOverlay({ open, onClose }: SearchOverlayProps) {
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
                         placeholder="Search"
+                        aria-label="Search movies, series and live channels"
                         className="flex-1 bg-transparent text-lg font-medium text-foreground placeholder:text-muted-foreground outline-none sm:text-2xl"
                     />
                     {isSearching && <Loader2 size={20} className="text-muted-foreground animate-spin shrink-0" />}
@@ -176,6 +214,15 @@ export default function SearchOverlay({ open, onClose }: SearchOverlayProps) {
                                 <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider px-3 mb-1">Movies & Videos</p>
                                 {videos!.map((v) => (
                                     <VideoResult key={v.id} video={v} onClose={onClose} />
+                                ))}
+                            </div>
+                        )}
+
+                        {enabled && (series?.length ?? 0) > 0 && (
+                            <div className="mb-3">
+                                <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider px-3 mb-1">Series</p>
+                                {series!.map((s) => (
+                                    <SeriesResult key={s.id} series={s} onClose={onClose} />
                                 ))}
                             </div>
                         )}

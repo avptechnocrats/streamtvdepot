@@ -1,3 +1,5 @@
+import { cache } from "react";
+import type { Metadata } from "next";
 import { headers } from "next/headers";
 import type { PublicBanner } from "@/lib/services/banners";
 import type { Category } from "@/lib/services/categories";
@@ -5,6 +7,7 @@ import { HOME_CONTENT_ITEMS_PER_ROW, HOME_ROWS_PER_PAGE, type HomeContentsRespon
 import type { LiveTvChannelOut } from "@/lib/services/live-tv";
 import type { PublicActiveMenus } from "@/lib/services/menus";
 import type { PublicSiteSettings, SocialAuthConfigOut } from "@/lib/services/site-settings";
+import type { SeriesItem } from "@/lib/services/series";
 import type { ThemeSettingsPayload } from "@/lib/services/theme-settings";
 import type { VideoOut } from "@/lib/services/videos";
 
@@ -48,13 +51,45 @@ export function fetchLoginAuthConfig() {
     return fetchPublic<SocialAuthConfigOut>("auth/config/social-auth", {}, false, TIMEOUT_MS, true);
 }
 
-export async function fetchStorefrontShell() {
+/** Cached per request: the root layout and its metadata both need it. */
+export const fetchStorefrontShell = cache(async () => {
     const [theme, siteSettings, menus] = await Promise.all([
         fetchPublic<ThemeSettingsPayload>("theme-settings"),
         fetchPublic<PublicSiteSettings>("site-settings"),
         fetchPublic<PublicActiveMenus>("menus/active"),
     ]);
     return { theme, siteSettings, menus };
+});
+
+function titleMetadata(title: string, description: string | null | undefined, image: string | null | undefined): Metadata {
+    const summary = description?.trim().slice(0, 200) || undefined;
+    return {
+        title,
+        ...(summary && { description: summary }),
+        openGraph: {
+            title,
+            description: summary,
+            type: "website",
+            ...(image && /^https?:\/\//i.test(image) && { images: [image] }),
+        },
+        twitter: { card: "summary_large_image" },
+    };
+}
+
+export async function fetchVideoMetadata(id: string): Promise<Metadata> {
+    const video = await fetchPublic<VideoOut>(`video/${encodeURIComponent(id)}`);
+    if (!video) return { title: "Movie Details" };
+    return titleMetadata(
+        video.seo?.meta_title || video.title,
+        video.seo?.meta_description || video.short_description || video.long_description,
+        video.seo?.og_image_url || video.thumbnails?.video_banner || video.thumbnails?.video_w_thumbnail,
+    );
+}
+
+export async function fetchSeriesMetadata(id: string): Promise<Metadata> {
+    const series = await fetchPublic<SeriesItem>(`series/${encodeURIComponent(id)}`);
+    if (!series) return { title: "Series Details" };
+    return titleMetadata(series.title, series.description, series.thumbnails?.video_banner || series.thumbnail_url);
 }
 
 /** Rejects on failure so a streamed query falls back to the browser's own request. */

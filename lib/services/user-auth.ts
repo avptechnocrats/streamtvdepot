@@ -54,6 +54,7 @@ async function post<T>(path: string, body: unknown, accessToken?: string): Promi
         method: "POST",
         headers,
         body: JSON.stringify(body),
+        signal: AbortSignal.timeout(30_000),
     });
 
     // 204 No Content — success with empty body (e.g. change-password)
@@ -63,9 +64,15 @@ async function post<T>(path: string, body: unknown, accessToken?: string): Promi
 
     const data = await res.json();
     if (!res.ok) {
-        throw new Error(data?.detail ?? "Request failed");
+        throw Object.assign(new Error(data?.detail ?? "Request failed"), { status: res.status });
     }
     return data as T;
+}
+
+/** True when the server rejected the session, as opposed to being unreachable or failing. */
+export function isSessionRejected(error: unknown): boolean {
+    const status = (error as { status?: unknown } | null)?.status;
+    return status === 400 || status === 401 || status === 403 || status === 422;
 }
 
 export interface UserSignupResponse {
