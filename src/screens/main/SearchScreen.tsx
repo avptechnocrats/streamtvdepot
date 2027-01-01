@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FlatList, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { useNavigation } from "@react-navigation/native";
@@ -13,7 +13,7 @@ import { fetchLiveTvChannels, fetchMovies } from "@/services/contentService";
 import { RootStackParamList } from "@/navigation/types";
 import { ContentItem } from "@/types/models";
 import { colors } from "@/theme/colors";
-import { dedupeContentItems, prefetchContentImages } from "@/utils/contentList";
+import { dedupeContentItems } from "@/utils/contentList";
 
 export function SearchScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
@@ -21,16 +21,16 @@ export function SearchScreen() {
   const [showAllGenres, setShowAllGenres] = useState(false);
   const { data: categories = [] } = useQuery({ queryKey: ["categories"], queryFn: fetchCategories, staleTime: 10 * 60 * 1000 });
   const { data: movies = [], isLoading: moviesLoading } = useQuery({ queryKey: ["movies"], queryFn: fetchMovies, staleTime: 5 * 60 * 1000 });
-  const { data: liveTv = [], isLoading: liveTvLoading } = useQuery({ queryKey: ["live-tv"], queryFn: fetchLiveTvChannels, staleTime: 5 * 60 * 1000 });
+  const { data: liveTv = [], isLoading: liveTvLoading } = useQuery({ queryKey: ["live-tv", "cards"], queryFn: fetchLiveTvChannels, staleTime: 5 * 60 * 1000 });
 
   const merged = useMemo(() => {
-    return dedupeContentItems([...movies, ...liveTv]);
+    return dedupeContentItems([...movies, ...liveTv]).map(item => ({ item, title: item.title.toLowerCase() }));
   }, [movies, liveTv]);
 
   const filtered = useMemo(() => {
     const trimmed = query.trim().toLowerCase();
-    if (!trimmed) return merged;
-    return merged.filter((item) => item.title.toLowerCase().includes(trimmed));
+    if (!trimmed) return [];
+    return merged.filter(entry => entry.title.includes(trimmed)).map(entry => entry.item);
   }, [merged, query]);
 
   const isLoading = moviesLoading || liveTvLoading;
@@ -42,12 +42,6 @@ export function SearchScreen() {
   }, [categories, showAllGenres]);
 
   const featuredCollections = useMemo(() => categories.filter((category) => category.content_types?.includes("video")).slice(0, 5), [categories]);
-
-  useEffect(() => {
-    if (!showDiscovery) {
-      prefetchContentImages(filtered, 18);
-    }
-  }, [filtered, showDiscovery]);
 
   return (
     <Screen scroll={false} contentStyle={styles.wrap}>

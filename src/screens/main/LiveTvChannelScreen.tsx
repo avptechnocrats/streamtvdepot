@@ -121,8 +121,10 @@ export function LiveTvChannelScreen({ route, navigation }: Props) {
           <PlayerFrame style={[styles.player, { width }]}>
             {canPlay && canAttemptPlayback && !playbackError && isFocused ? (
                 <PlaybackView title={channel.title} live buffering={buffering} source={videoSource} playInBackground={false} playWhenInactive={false}
-                  onBuffer={({ isBuffering }) => { setBuffering(isBuffering); if (isBuffering) metricsRef.current?.wait(); }}
-                  onPlaybackStateChanged={({ isPlaying: playing }) => { setIsPlaying(playing); if (playing) metricsRef.current?.play(); else metricsRef.current?.pause(); }}
+                  metricsRef={metricsRef}
+                  onBuffer={({ isBuffering }) => setBuffering(isBuffering)}
+                  onPlaybackStateChanged={({ isPlaying: playing }) => setIsPlaying(playing)}
+                  onEnd={() => { metricsRef.current?.pause(); setIsPlaying(false); }}
                   onError={() => { metricsRef.current?.error(); setBuffering(false); setIsPlaying(false); setPlaybackError(true); }} />
             ) : (
               <ImageBackground source={poster ? { uri: poster } : undefined} style={styles.playerPlaceholder} imageStyle={styles.poster}>

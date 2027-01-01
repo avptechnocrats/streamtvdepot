@@ -33,6 +33,7 @@ export function HeroBanner({ item, onOpen, onPlay, isActive = true, onTrailerEnd
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const queryClient = useQueryClient();
   const token = useAuthStore((state) => state.token);
+  const userId = useAuthStore((state) => state.user?.id);
   const image =
     sanitizeImageUrl(item.thumbnails?.video_banner)
     || sanitizeImageUrl(item.thumbnails?.video_w_thumbnail)
@@ -41,7 +42,7 @@ export function HeroBanner({ item, onOpen, onPlay, isActive = true, onTrailerEnd
   const [imageLoaded, setImageLoaded] = useState(!image);
   const contentType = item.content_type === "series" ? "series" : "video";
   const { data: watchlist = [] } = useQuery({
-    queryKey: ["watchlist"],
+    queryKey: ["watchlist", userId ?? null],
     queryFn: getWatchlist,
     enabled: Boolean(token),
     staleTime: 60_000,

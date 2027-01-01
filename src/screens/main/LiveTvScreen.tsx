@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { FlatList, Image, Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { useNavigation } from "@react-navigation/native";
+import { useGuideClock } from "@/hooks/useGuideClock";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import MaterialCommunityIcons from "react-native-vector-icons/MaterialCommunityIcons";
 import { BackTitleHeader } from "@/components/common/BackTitleHeader";
@@ -224,21 +225,17 @@ function ChannelTile({ channel, onPress }: { channel: LiveTvChannelOut; onPress:
 
 export function LiveTvScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
-  const [now, setNow] = useState(() => new Date());
+  const { now, active } = useGuideClock();
   const [windowStart, setWindowStart] = useState(() => roundDownToHour(new Date()));
   const timelineRef = useRef<ScrollView | null>(null);
   const leftColumnRef = useRef<ScrollView | null>(null);
 
   const { data: channels = [], isLoading } = useQuery({
     queryKey: ["live-tv"],
+    enabled: active,
     queryFn: () => listLiveTvChannels(100),
     staleTime: 5 * 60 * 1000,
   });
-
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
 
   const windowStartMs = windowStart.getTime();
   const windowEndMs = windowStartMs + WINDOW_HOURS * 3_600_000;
@@ -253,6 +250,7 @@ export function LiveTvScreen() {
   const epgQueries = useQueries({
     queries: liveGuideChannels.map((ch) => ({
       queryKey: ["live-tv-epg", ch.id, dateKey],
+      enabled: active,
       queryFn: () => fetchLiveTvEpg(ch.id, dateKey, 1),
       staleTime: 5 * 60 * 1000,
       retry: 1,

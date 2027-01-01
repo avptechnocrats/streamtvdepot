@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import { useGuideClock } from "@/hooks/useGuideClock";
 import { useQueries } from "@tanstack/react-query";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import MaterialCommunityIcons from "react-native-vector-icons/MaterialCommunityIcons";
@@ -58,13 +59,8 @@ interface LiveTvGuideProps {
 }
 
 export function LiveTvGuide({ channels, onOpenChannel }: LiveTvGuideProps) {
-  const [now, setNow] = useState(() => new Date());
+  const { now, active } = useGuideClock();
   const [windowStart, setWindowStart] = useState(() => roundDownToHour(new Date()));
-
-  useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 60_000);
-    return () => clearInterval(timer);
-  }, []);
 
   const windowStartMs = windowStart.getTime();
   const windowEndMs = windowStartMs + WINDOW_HOURS * 3_600_000;
@@ -74,6 +70,7 @@ export function LiveTvGuide({ channels, onOpenChannel }: LiveTvGuideProps) {
   const queries = useQueries({
     queries: channels.map((channel) => ({
       queryKey: ["live-tv-epg", channel.id, dateKey],
+      enabled: active,
       queryFn: () => fetchLiveTvEpg(channel.id, dateKey, 1),
       staleTime: 5 * 60 * 1000,
       retry: 1,

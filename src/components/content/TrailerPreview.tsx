@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, GestureResponderEvent, Pressable, StyleSheet, View } from "react-native";
 import MaterialCommunityIcons from "react-native-vector-icons/MaterialCommunityIcons";
 import Video from "react-native-video";
-import type { VideoRef } from "react-native-video";
+import { useAppActive, useAppForeground } from "@/hooks/useAppActive";
+import { useIsFocused } from "@react-navigation/native";
 import { colors } from "@/theme/colors";
 import { qualityLimits, usePlayerStore } from "@/store/playerStore";
 
@@ -17,14 +18,16 @@ interface TrailerPreviewProps {
 
 export function TrailerPreview({ source, active: requested, onEnd, controlPosition = "top-right", videoScale = 1, startDelayMs = 900 }: TrailerPreviewProps) {
   const settings = usePlayerStore(state => state.settings);
-  const active = requested && settings.previews;
+  const appActive = useAppActive();
+  const foreground = useAppForeground();
+  const focused = useIsFocused();
+  const active = requested && settings.previews && foreground && focused;
   const [muted, setMuted] = useState(true);
   const [buffering, setBuffering] = useState(false);
   const [failed, setFailed] = useState(false);
   const [ready, setReady] = useState(false);
   const [delayElapsed, setDelayElapsed] = useState(false);
   const [ended, setEnded] = useState(false);
-  const videoRef = useRef<VideoRef | null>(null);
   const videoSource = useMemo(() => ({ uri: source as string }), [source]);
   const bufferConfig = useMemo(() => ({
     minBufferMs: 5_000,
@@ -41,10 +44,7 @@ export function TrailerPreview({ source, active: requested, onEnd, controlPositi
     setReady(false);
     setEnded(false);
     setDelayElapsed(false);
-    if (!active) {
-      videoRef.current?.seek(0);
-      return;
-    }
+    if (!active || !source) return;
     const timer = setTimeout(() => {
       setDelayElapsed(true);
       setBuffering(Boolean(source));
@@ -63,7 +63,6 @@ export function TrailerPreview({ source, active: requested, onEnd, controlPositi
   return (
     <View pointerEvents="box-none" style={styles.container}>
       <Video
-        ref={videoRef}
         source={videoSource}
         style={[
           StyleSheet.absoluteFillObject,
@@ -71,7 +70,7 @@ export function TrailerPreview({ source, active: requested, onEnd, controlPositi
           { opacity: shouldPlay && ready && !buffering ? 1 : 0 },
         ]}
         resizeMode="cover"
-        paused={false}
+        paused={!appActive}
         muted={muted}
         repeat={false}
         maxBitRate={Math.min(1_800_000, qualityLimits[settings.quality] ?? Infinity)}

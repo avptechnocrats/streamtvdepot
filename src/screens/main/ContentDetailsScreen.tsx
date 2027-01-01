@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useRef, useState } from "react";
+import { ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ActivityIndicator, Alert, ImageBackground, Pressable, ScrollView, Share, StyleSheet, Text, View } from "react-native";
 import LinearGradient from "react-native-linear-gradient";
@@ -13,6 +13,7 @@ import { OttVideoPlayer } from "@/components/content/OttVideoPlayer";
 import { PlayerFrame } from "@/components/content/PlaybackView";
 import { usePlayGate } from "@/hooks/usePlayGate";
 import { RootStackParamList } from "@/navigation/types";
+import { ContentItem } from "@/types/models";
 import { buildPlaybackSource } from "@/services/playbackService";
 import { fetchContentDetails, fetchRelatedTitles } from "@/services/contentService";
 import { addToWatchlist, getWatchlist, removeFromWatchlist } from "@/services/watchlistService";
@@ -54,24 +55,26 @@ function DetailHero({ imageUri, children }: { imageUri?: string; children: React
 export function ContentDetailsScreen({ route }: Props) {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { contentId } = route.params;
+  const openRelated = useCallback((item: ContentItem) => navigation.navigate("ContentDetails", { contentId: item.id }), [navigation]);
   const [playRequested, setPlayRequested] = useState(false);
   const [playbackMode, setPlaybackMode] = useState<"title" | "trailer">("title");
   const [autoplayPending, setAutoplayPending] = useState(Boolean(route.params.autoplay));
   const [watchlisted, setWatchlisted] = useState(false);
   const autoplayStarted = useRef(false);
   const setLastPlayed = usePlayerStore((s) => s.setLastPlayed);
-  const lastPositionSecondsByContentId = usePlayerStore((s) => s.lastPositionSecondsByContentId);
+  const savedPosition = usePlayerStore(state => state.lastPositionSecondsByContentId[contentId] ?? 0);
   const setLastPositionSeconds = usePlayerStore((s) => s.setLastPositionSeconds);
   const isCompleted = Boolean(usePlayerStore((s) => s.completedContentIds[contentId]));
   const setContentCompleted = usePlayerStore((s) => s.setContentCompleted);
   const token = useAuthStore((s) => s.token);
+  const userId = useAuthStore(state => state.user?.id);
 
   const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["content", contentId],
     queryFn: () => fetchContentDetails(contentId),
   });
   const watchlistQuery = useQuery({
-    queryKey: ["watchlist"],
+    queryKey: ["watchlist", userId ?? null],
     queryFn: getWatchlist,
     enabled: Boolean(token),
     staleTime: 2 * 60 * 1000,
@@ -123,6 +126,7 @@ export function ContentDetailsScreen({ route }: Props) {
         await addToWatchlist(contentId);
         setWatchlisted(true);
       }
+      void watchlistQuery.refetch();
     } catch {
       Alert.alert("Watchlist error", "Could not update watchlist for this title.");
     }
@@ -145,7 +149,6 @@ export function ContentDetailsScreen({ route }: Props) {
     || sanitizeImageUrl(data?.thumbnails?.video_h_thumbnail);
   const duration = formatDuration(data?.duration);
   const summary = data?.long_description || data?.description || data?.short_description;
-  const savedPosition = lastPositionSecondsByContentId[contentId] ?? 0;
   const canResume = isCompleted || savedPosition >= 5;
   const watchProgress = isCompleted ? 1 : data?.duration ? Math.min(savedPosition / data.duration, 0.99) : 0;
   const remainingSeconds = isCompleted ? 0 : Math.max(0, (data?.duration ?? 0) - savedPosition);
@@ -324,7 +327,7 @@ export function ContentDetailsScreen({ route }: Props) {
             title={relatedLabel}
             items={relatedTitles}
             variant="landscape"
-            onOpen={(item) => navigation.navigate("ContentDetails", { contentId: item.id })}
+            onOpen={openRelated}
           />
         ) : null}
       </View>

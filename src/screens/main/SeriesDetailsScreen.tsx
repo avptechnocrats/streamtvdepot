@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useRef, useState } from "react";
+import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ActivityIndicator, Image, ImageBackground, Pressable, StyleSheet, Text, View } from "react-native";
 import LinearGradient from "react-native-linear-gradient";
@@ -49,7 +49,7 @@ export function SeriesDetailsScreen({ route, navigation }: Props) {
   const [playback, setPlayback] = useState<{ episode: SeriesEpisode; source: PlaybackSource } | null>(null);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [isAuthorizing, setIsAuthorizing] = useState(false);
-  const [selectedSeason, setSelectedSeason] = useState<number | null>(null);
+  const [requestedSeason, setSelectedSeason] = useState<number | null>(null);
   const requestedEpisode = useRef<SeriesEpisode | null>(null);
   const autoplayStarted = useRef(false);
   const { data: series, isLoading: seriesLoading } = useQuery({
@@ -62,14 +62,10 @@ export function SeriesDetailsScreen({ route, navigation }: Props) {
     enabled: Boolean(series),
   });
   const accessType = series?.access_type === "ppv" ? "pay_per_view" : series?.access_type ?? "free";
-  const seasons = Array.from(new Set(episodes.map((episode) => episode.season_number))).sort((a, b) => a - b);
-  const visibleEpisodes = selectedSeason == null
-    ? episodes
-    : episodes.filter((episode) => episode.season_number === selectedSeason);
-
-  useEffect(() => {
-    if (selectedSeason == null && seasons.length) setSelectedSeason(seasons[0]);
-  }, [seasons, selectedSeason]);
+  const seasons = useMemo(() => Array.from(new Set(episodes.map(episode => episode.season_number)))
+    .sort((first, second) => first - second), [episodes]);
+  const selectedSeason = requestedSeason != null && seasons.includes(requestedSeason) ? requestedSeason : seasons[0];
+  const visibleEpisodes = useMemo(() => episodes.filter(episode => episode.season_number === selectedSeason), [episodes, selectedSeason]);
 
   const { handlePlay, isCheckingAccess } = usePlayGate({
     contentId: seriesId,
@@ -211,7 +207,7 @@ export function SeriesDetailsScreen({ route, navigation }: Props) {
           return (
             <Pressable key={episode.id} onPress={() => startEpisode(episode)} disabled={!episode.has_media || isCheckingAccess || isAuthorizing} style={[styles.episodeRow, !episode.has_media && styles.disabled]} accessibilityRole="button" accessibilityLabel={`Play ${episode.title}`}>
               <View style={styles.episodeArtwork}>
-                {thumbnail ? <Image source={{ uri: thumbnail }} style={styles.episodeImage} resizeMode="cover" /> : null}
+                {thumbnail ? <Image source={{ uri: thumbnail }} style={styles.episodeImage} resizeMode="cover" resizeMethod="resize" /> : null}
                 <View style={styles.episodePlay}>{isStarting ? <ActivityIndicator color="#fff" size="small" /> : <MaterialCommunityIcons name="play" size={20} color="#fff" />}</View>
                 <Text style={styles.episodeNumber}>{episode.episode_number}</Text>
               </View>

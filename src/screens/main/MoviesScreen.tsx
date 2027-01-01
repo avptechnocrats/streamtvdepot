@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from "react";
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { FlatList, StyleSheet, Text, View } from "react-native";
 import { useNavigation } from "@react-navigation/native";
@@ -9,16 +9,12 @@ import { PosterCardSkeleton } from "@/components/content/PosterCardSkeleton";
 import { fetchMovies } from "@/services/contentService";
 import { RootStackParamList } from "@/navigation/types";
 import { colors } from "@/theme/colors";
-import { dedupeContentItems, prefetchContentImages } from "@/utils/contentList";
+import { dedupeContentItems } from "@/utils/contentList";
 
 export function MoviesScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const { data = [], isLoading } = useQuery({ queryKey: ["movies"], queryFn: fetchMovies, staleTime: 5 * 60 * 1000 });
   const uniqueData = useMemo(() => dedupeContentItems(data), [data]);
-
-  useEffect(() => {
-    prefetchContentImages(uniqueData, 18);
-  }, [uniqueData]);
 
   return (
     <Screen scroll={false} contentStyle={styles.wrap}>

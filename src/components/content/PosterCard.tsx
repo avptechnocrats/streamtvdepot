@@ -55,22 +55,22 @@ export function PosterCard({ item, onPress, rank, variant = "portrait", previewO
   return (
     <Pressable
       onPress={onPress}
-      onFocus={() => setFocused(true)}
-      onBlur={() => setFocused(false)}
+      onFocus={previewOnFocus ? () => setFocused(true) : undefined}
+      onBlur={previewOnFocus ? () => setFocused(false) : undefined}
       style={[styles.card, variant === "landscape" && styles.cardLandscape, variant === "wider-landscape" && styles.cardWideLandscape, { borderRadius: posterRadius }]}
       accessibilityRole="button"
       accessibilityLabel={item.title}
     >
       <View style={[styles.imageFrame, variant === "landscape" && styles.imageFrameLandscape, variant === "wider-landscape" && styles.imageFrameWideLandscape]}>
         {image && !imageFailed && isPortraitBannerFallback ? (
-          <Image source={{ uri: image }} style={styles.fallbackBackdrop} resizeMode="cover" />
+          <Image source={{ uri: image }} style={styles.fallbackBackdrop} resizeMode="cover" resizeMethod="resize" />
         ) : null}
         {image && !imageFailed ? (
           <Image
             source={{ uri: image }}
             style={[styles.poster, isPortraitBannerFallback && styles.transparentPoster, variant === "landscape" && styles.posterLandscape, variant === "wider-landscape" && styles.posterWideLandscape]}
             resizeMode={isPortraitBannerFallback ? "contain" : "cover"}
-            progressiveRenderingEnabled
+            resizeMethod="resize"
             fadeDuration={120}
             onLoadEnd={() => setImageLoaded(true)}
             onError={() => {
@@ -84,11 +84,9 @@ export function PosterCard({ item, onPress, rank, variant = "portrait", previewO
           </View>
         )}
         {!imageLoaded ? <SkeletonBlock style={styles.posterSkeleton} /> : null}
-        <TrailerPreview
-          source={previewOnFocus ? trailer : null}
-          active={previewOnFocus && previewActive && focused}
-          controlPosition="bottom-right"
-        />
+        {previewOnFocus && previewActive && focused && trailer ? (
+          <TrailerPreview source={trailer} active controlPosition="bottom-right" />
+        ) : null}
         {rank ? <Text style={styles.rank}>{rank}</Text> : null}
       </View>
       {showTitle ? (

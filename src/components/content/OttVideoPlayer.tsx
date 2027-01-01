@@ -21,12 +21,11 @@
  *  Wire your backend once: registerAnalyticsDispatch(fn) at app startup.
  *
  * ─── Resume playback ─────────────────────────────────────────────────────────
- *  Priority: server progress > local AsyncStorage cache > startPositionSeconds
+ *  Position is saved on the device; the backend has no progress endpoint yet.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Platform, StyleSheet, Text, View } from "react-native";
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import { DRMType } from "react-native-video";
 import type {
   OnBandwidthUpdateData,
@@ -38,7 +37,6 @@ import type {
   OnVideoErrorData,
   VideoRef,
 } from "react-native-video";
-import { usePlaybackProgress } from "@/hooks/usePlaybackProgress";
 import { PlaybackView, PlayerFrame } from "./PlaybackView";
 import { createPlaybackSession, PlaybackAnalytics } from "@/services/analyticsService";
 import { PlaybackMetrics, type AnalyticsContentType } from "@/services/playbackMetrics";
@@ -53,17 +51,15 @@ interface OttVideoPlayerProps {
   contentId: string;
   analyticsType?: AnalyticsContentType | null;
   source: PlaybackSource;
-  /** Resume offset in seconds. Server progress takes precedence if higher. */
+  /** Resume offset in seconds. */
   startPositionSeconds?: number;
   onPlaybackEnd?: () => void;
 }
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
-const PROGRESS_SYNC_INTERVAL_MS = 10_000;
-const PLAYER_PROGRESS_UPDATE_INTERVAL_MS = 5_000;
+const PROGRESS_SAVE_INTERVAL_MS = 10_000;
 const RESUME_THRESHOLD_SECONDS = 5;
-const LOCAL_KEY = (id: string) => `sv:progress:${id}`;
 
 // ─── Component ────────────────────────────────────────────────────────────────
 
@@ -72,10 +68,9 @@ export function OttVideoPlayer({ title, contentId, source, startPositionSeconds 
   const analyticsRef = useRef<PlaybackAnalytics | null>(null);
   const metricsRef = useRef<PlaybackMetrics | null>(null);
   const hasSoughtRef = useRef(false);
-  const lastSyncAtRef = useRef(0);
-  const lastProgressUpdateAtRef = useRef(0);
+  const lastSavedAt = useRef(0);
+  const lastSavedSec = useRef(0);
   const lastPosSec = useRef(0);
-  const lastDurSec = useRef(0);
 
   const [drmReady, setDrmReady] = useState(!source.drmEnabled);
   const [drmError, setDrmError] = useState(false);
@@ -87,10 +82,14 @@ export function OttVideoPlayer({ title, contentId, source, startPositionSeconds 
   const [playerKey, setPlayerKey] = useState(0);
 
   const setLastPositionSeconds = usePlayerStore((s) => s.setLastPositionSeconds);
-  const { progressQuery, syncMutation } = usePlaybackProgress(contentId);
 
-  const serverPositionSeconds = progressQuery.data?.position_seconds ?? 0;
-  const resumeSeconds = Math.max(startPositionSeconds, serverPositionSeconds);
+  function saveProgress() {
+    const seconds = Math.floor(lastPosSec.current);
+    if (!analyticsType || seconds <= 0 || seconds === lastSavedSec.current) return;
+    lastSavedSec.current = seconds;
+    lastSavedAt.current = Date.now();
+    setLastPositionSeconds(contentId, seconds);
+  }
 
   useEffect(() => {
     if (!analyticsType) return;
@@ -104,14 +103,13 @@ export function OttVideoPlayer({ title, contentId, source, startPositionSeconds 
 
   // ── Analytics session ──────────────────────────────────────────────────────
   useEffect(() => {
+    lastPosSec.current = 0;
+    lastSavedSec.current = 0;
+    hasSoughtRef.current = false;
     analyticsRef.current = createPlaybackSession(contentId);
     return () => {
       analyticsRef.current?.endSession();
-      const pos = lastPosSec.current;
-      const dur = lastDurSec.current;
-      if (pos > 0) {
-        syncMutation.mutateAsync({ positionSeconds: pos, durationSeconds: dur }).catch(() => undefined);
-      }
+      saveProgress();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [contentId]);
@@ -140,30 +138,12 @@ export function OttVideoPlayer({ title, contentId, source, startPositionSeconds 
       });
   }, [contentId, source.drmEnabled]);
 
-  // ── Merge local cache with server progress ─────────────────────────────────
-  useEffect(() => {
-    AsyncStorage.getItem(LOCAL_KEY(contentId))
-      .then((raw) => {
-        if (!raw) return;
-        const local = Number(raw);
-        if (!Number.isNaN(local) && local > serverPositionSeconds + 8) {
-          syncMutation
-            .mutateAsync({
-              positionSeconds: local,
-              durationSeconds: progressQuery.data?.duration_seconds ?? 0,
-            })
-            .catch(() => undefined);
-        }
-      })
-      .catch(() => undefined);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [contentId, progressQuery.dataUpdatedAt]);
-
   // ── Event handlers ─────────────────────────────────────────────────────────
 
   function onLoad(data: OnLoadData): void {
     analyticsRef.current?.onLoad(data.duration * 1000);
     setIsBuffering(false);
+    const resumeSeconds = startPositionSeconds;
     const resumeIsNearEnd = data.duration > 0 && resumeSeconds >= data.duration - 10;
     // Seek to resume position once after load (ExoPlayer/AVPlayer need a short defer)
     if (!hasSoughtRef.current && resumeSeconds > RESUME_THRESHOLD_SECONDS && !resumeIsNearEnd) {
@@ -175,37 +155,16 @@ export function OttVideoPlayer({ title, contentId, source, startPositionSeconds 
   }
 
   function onProgress(data: OnProgressData): void {
-    metricsRef.current?.progress(data.currentTime, data.seekableDuration);
     const posMs = data.currentTime * 1000;
     const durMs = data.seekableDuration * 1000;
 
     lastPosSec.current = data.currentTime;
-    lastDurSec.current = data.seekableDuration;
-
-    const now = Date.now();
-    if (now - lastProgressUpdateAtRef.current > PLAYER_PROGRESS_UPDATE_INTERVAL_MS) {
-      lastProgressUpdateAtRef.current = now;
-      const positionSeconds = Math.floor(data.currentTime);
-      setLastPositionSeconds(contentId, positionSeconds);
-      AsyncStorage.setItem(LOCAL_KEY(contentId), String(positionSeconds)).catch(() => undefined);
-    }
-
-    // Throttled server sync
-    if (now - lastSyncAtRef.current > PROGRESS_SYNC_INTERVAL_MS && data.seekableDuration > 0) {
-      lastSyncAtRef.current = now;
-      syncMutation
-        .mutateAsync({
-          positionSeconds: Math.floor(data.currentTime),
-          durationSeconds: Math.floor(data.seekableDuration),
-        })
-        .catch(() => undefined);
-    }
+    if (Date.now() - lastSavedAt.current >= PROGRESS_SAVE_INTERVAL_MS) saveProgress();
 
     analyticsRef.current?.onProgress(posMs, durMs);
   }
 
   function onBuffer(data: OnBufferData): void {
-    if (data.isBuffering) metricsRef.current?.wait();
     setIsBuffering(data.isBuffering);
     analyticsRef.current?.onBuffer(data.isBuffering);
   }
@@ -221,12 +180,6 @@ export function OttVideoPlayer({ title, contentId, source, startPositionSeconds 
   function onEnd(): void {
     metricsRef.current?.end();
     analyticsRef.current?.onEnd();
-    syncMutation
-      .mutateAsync({
-        positionSeconds: Math.floor(lastDurSec.current),
-        durationSeconds: Math.floor(lastDurSec.current),
-      })
-      .catch(() => undefined);
     onPlaybackEnd?.();
   }
 
@@ -241,8 +194,7 @@ export function OttVideoPlayer({ title, contentId, source, startPositionSeconds 
   }
 
   function onPlaybackStateChanged(data: OnPlaybackStateChangedData): void {
-    if (data.isPlaying) metricsRef.current?.play();
-    else metricsRef.current?.pause();
+    if (!data.isPlaying) saveProgress();
     analyticsRef.current?.onPlayStateChange(data.isPlaying);
   }
 
@@ -317,8 +269,8 @@ export function OttVideoPlayer({ title, contentId, source, startPositionSeconds 
         live={analyticsType === "ppv_event"}
         buffering={isBuffering}
         playerRef={videoRef}
+        metricsRef={metricsRef}
         source={videoSource}
-        progressUpdateInterval={500}
         onLoad={onLoad}
         onProgress={onProgress}
         onBuffer={onBuffer}

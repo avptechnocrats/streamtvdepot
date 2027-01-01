@@ -1,7 +1,14 @@
+import { createContext, useContext } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { fetchThemeSettings } from "@/services/settingsService";
 
+export const PosterRadiusContext = createContext(11);
+
 export function usePosterRadius() {
+  return useContext(PosterRadiusContext);
+}
+
+export function useThemePosterRadius() {
   const { data } = useQuery({
     queryKey: ["theme-settings"],
     queryFn: fetchThemeSettings,

@@ -945,7 +945,7 @@ PODS:
     - React-Core
   - react-native-safe-area-context (4.10.5):
     - React-Core
-  - react-native-video (6.19.2):
+  - react-native-video (6.20.0):
     - DoubleConversion
     - glog
     - hermes-engine
@@ -959,7 +959,7 @@ PODS:
     - React-featureflags
     - React-graphics
     - React-ImageManager
-    - react-native-video/Video (= 6.19.2)
+    - react-native-video/Video (= 6.20.0)
     - React-NativeModulesApple
     - React-RCTFabric
     - React-rendererdebug
@@ -967,7 +967,7 @@ PODS:
     - ReactCommon/turbomodule/bridging
     - ReactCommon/turbomodule/core
     - Yoga
-  - react-native-video/Video (6.19.2):
+  - react-native-video/Video (6.20.0):
     - DoubleConversion
     - glog
     - hermes-engine
@@ -1550,7 +1550,7 @@ SPEC CHECKSUMS:
   react-native-config: 8ebcf99c9ed605aea6ecea5ecb80416c63f0fbdc
   react-native-orientation-locker: cc6f357b289a2e0dd2210fea0c52cb8e0727fdaa
   react-native-safe-area-context: df9763c5de6fa38883028e243a0b60123acb8858
-  react-native-video: ded350da553d81e06b84248b608ef0085793d4c6
+  react-native-video: 001537657575c537a6d36d56d5677470be9e3792
   React-nativeconfig: ba9a2e54e2f0882cf7882698825052793ed4c851
   React-NativeModulesApple: 84aaad2b0e546d7b839837ca537f6e72804a4cad
   React-perflogger: ed4e0c65781521e0424f2e5e40b40cc7879d737e

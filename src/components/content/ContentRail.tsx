@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { memo, useContext, useEffect, useRef, useState } from "react";
 import { FlatList, NativeScrollEvent, NativeSyntheticEvent, StyleSheet, Text, View, useWindowDimensions } from "react-native";
 import { ContentItem } from "@/types/models";
 import { PosterCard } from "@/components/content/PosterCard";
@@ -29,7 +29,7 @@ interface ContentRailProps {
   previewActive?: boolean;
 }
 
-export function ContentRail({ title, items, onOpen, ranked = false, variant = "portrait", previewOnFocus = false, previewActive = true }: ContentRailProps) {
+export const ContentRail = memo(function ContentRail({ title, items, onOpen, ranked = false, variant = "portrait", previewOnFocus = false, previewActive = true }: ContentRailProps) {
   const uniqueItems = dedupeContentItems(items);
   const [centeredPreviewId, setCenteredPreviewId] = useState<string | null>(null);
   const [railCentered, setRailCentered] = useState(false);
@@ -153,7 +153,7 @@ export function ContentRail({ title, items, onOpen, ranked = false, variant = "p
       />
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   wrap: {

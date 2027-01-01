@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import MaterialCommunityIcons from "react-native-vector-icons/MaterialCommunityIcons";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
 import { BackTitleHeader } from "@/components/common/BackTitleHeader";
@@ -23,7 +23,7 @@ export function CategoryDetailsScreen({ route, navigation }: Props) {
   const contentType = activeTab === "movies" ? "video" : "series";
 
   const { data: rows = [], isLoading, isError, refetch } = useQuery({
-    queryKey: ["category-details", categoryId, categorySlug, categoryName, contentType],
+    queryKey: ["category-details", contentType, 1, 20, 24],
     queryFn: () => fetchHomeRows({ contentType, page: 1, pageSize: 20, itemsPerRow: 24 }),
     staleTime: 5 * 60 * 1000,
   });
@@ -89,17 +89,25 @@ export function CategoryDetailsScreen({ route, navigation }: Props) {
                   <Text style={styles.itemCount}>{items.length} {items.length === 1 ? "title" : "titles"}</Text>
                 </View>
 
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.rowContent}>
-                  {items.map((item) => (
+                <FlatList
+                  key={contentType}
+                  horizontal
+                  data={items}
+                  keyExtractor={item => item.id}
+                  initialNumToRender={4}
+                  maxToRenderPerBatch={3}
+                  windowSize={3}
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.rowContent}
+                  renderItem={({ item }) => (
                     <PosterCard
-                      key={`${row.category_id}-${item.id}`}
                       item={item}
                       onPress={() => row.content_type === "series"
                         ? navigation.navigate("SeriesDetails", { seriesId: item.id })
                         : navigation.navigate("ContentDetails", { contentId: item.id })}
                     />
-                  ))}
-                </ScrollView>
+                  )}
+                />
               </View>
             );
           })}

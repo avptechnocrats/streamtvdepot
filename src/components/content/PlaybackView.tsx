@@ -7,6 +7,8 @@ import Icon from "react-native-vector-icons/MaterialCommunityIcons";
 import Video, { VideoRef } from "react-native-video";
 import { ScreenExpandedContext, ScreenFullscreenContext } from "@/components/common/Screen";
 import { useFullscreenOrientation } from "@/hooks/useFullscreenOrientation";
+import { useAppActive } from "@/hooks/useAppActive";
+import type { PlaybackMetrics } from "@/services/playbackMetrics";
 import { qualityLimits, usePlayerStore } from "@/store/playerStore";
 
 export function PlayerFrame({ style, ...props }: ComponentProps<typeof View>) {
@@ -26,19 +28,24 @@ type Props = ComponentProps<typeof Video> & {
   live?: boolean;
   buffering: boolean;
   playerRef?: React.MutableRefObject<VideoRef | null>;
+  metricsRef?: React.RefObject<PlaybackMetrics>;
 };
 
-export function PlaybackView({ title, live, buffering, playerRef, onLoad, onProgress, onEnd, ...video }: Props) {
+export function PlaybackView({ title, live, buffering, playerRef, metricsRef, onLoad, onProgress, onEnd, onBuffer, onPlaybackStateChanged, ...video }: Props) {
   const localRef = useRef<VideoRef | null>(null);
   const player = playerRef ?? localRef;
   const setExpanded = useContext(ScreenFullscreenContext);
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const focused = useIsFocused();
+  const active = useAppActive();
   const [requested, setRequested] = useState(false);
   const expanded = requested && focused && width > height;
   useFullscreenOrientation(requested && focused);
   const [paused, setPaused] = useState(false);
+  const [external, setExternal] = useState(false);
+  // AirPlay keeps playing while the phone is locked.
+  const suspended = paused || !focused || (!active && !external);
   const [ended, setEnded] = useState(false);
   const [muted, setMuted] = useState(false);
   const settings = usePlayerStore(state => state.settings);
@@ -46,11 +53,16 @@ export function PlaybackView({ title, live, buffering, playerRef, onLoad, onProg
   const fit = fitOverride ?? !settings.fillScreen;
   const [visible, setVisible] = useState(true);
   const [duration, setDuration] = useState(0);
+  const latestPosition = useRef(0);
   const [position, setPosition] = useState(0);
   const [preview, setPreview] = useState<number | null>(null);
   const trackWidth = useRef(0);
   const opacity = useRef(new Animated.Value(1)).current;
   const [interaction, setInteraction] = useState(0);
+
+  useLayoutEffect(() => {
+    if (suspended) metricsRef?.current?.pause();
+  }, [metricsRef, suspended]);
 
   useLayoutEffect(() => {
     if (!expanded) return;
@@ -77,18 +89,20 @@ export function PlaybackView({ title, live, buffering, playerRef, onLoad, onProg
   }, [requested, focused]);
 
   useEffect(() => {
+    if (visible) setPosition(latestPosition.current);
     Animated.timing(opacity, { toValue: visible ? 1 : 0, duration: 160, useNativeDriver: true }).start();
   }, [opacity, visible]);
 
   useEffect(() => {
-    if (!visible || paused || buffering || preview !== null) return;
+    if (!visible || suspended || buffering || preview !== null) return;
     const timer = setTimeout(() => setVisible(false), 3500);
     return () => clearTimeout(timer);
-  }, [visible, paused, buffering, preview, interaction, expanded]);
+  }, [visible, suspended, buffering, preview, interaction, expanded]);
 
   function seek(seconds: number) {
     const target = Math.min(duration, Math.max(0, seconds));
     player.current?.seek(target);
+    latestPosition.current = target;
     setPosition(target);
     setEnded(false);
     setPreview(null);
@@ -114,15 +128,31 @@ export function PlaybackView({ title, live, buffering, playerRef, onLoad, onProg
   return (
     <View style={expanded ? styles.expanded : styles.inline}>
       {expanded && <StatusBar hidden />}
-      <Video {...video} ref={player} style={StyleSheet.absoluteFill} controls={false} paused={paused || !focused}
+      <Video {...video} ref={player} style={StyleSheet.absoluteFill} controls={false} paused={suspended}
+        progressUpdateInterval={1000}
+        onExternalPlaybackChange={data => setExternal(data.isExternalPlaybackActive)}
         maxBitRate={qualityLimits[settings.quality]} rate={live ? 1 : settings.speed}
         muted={muted} resizeMode={expanded && !fit ? "cover" : "contain"}
+        onPlaybackStateChanged={data => {
+          if (data.isPlaying && suspended) return;
+          if (data.isPlaying) metricsRef?.current?.play();
+          else metricsRef?.current?.pause();
+          onPlaybackStateChanged?.(data);
+        }}
+        onBuffer={data => {
+          if (!suspended) metricsRef?.current?.setBuffering(data.isBuffering);
+          onBuffer?.(data);
+        }}
         onLoad={data => {
           setDuration(Number.isFinite(data.duration) ? data.duration : 0);
           onLoad?.(data);
         }}
         onProgress={data => {
-          if (!live) setPosition(data.currentTime);
+          if (!suspended) metricsRef?.current?.progress(data.currentTime, data.seekableDuration);
+          if (!live) {
+            latestPosition.current = data.currentTime;
+            if (visible) setPosition(data.currentTime);
+          }
           onProgress?.(data);
         }}
         onEnd={() => {

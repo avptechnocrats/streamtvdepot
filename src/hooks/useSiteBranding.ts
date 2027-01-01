@@ -5,5 +5,6 @@ export function useSiteBranding() {
   return useQuery({
     queryKey: ["site-branding"],
     queryFn: fetchSiteBranding,
+    staleTime: 5 * 60 * 1000,
   });
 }
