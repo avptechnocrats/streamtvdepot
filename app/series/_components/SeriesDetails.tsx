@@ -191,7 +191,7 @@ export default function SeriesDetails({ id }: { id: string }) {
             }).catch(() => {
                 if (!cancelled) { setPlayback(null); setPlaybackError("Your playback access could not be renewed."); }
             });
-        }, Math.max(1000, expiry - Date.now() - 60_000));
+        }, Math.max(10_000, expiry - Date.now() - 60_000));
         return () => { cancelled = true; clearTimeout(timer); };
     }, [playback?.source, playback?.episode.id, user?.id, series?.access_type, id]);
     const savedItems = history?.key === historyKey ? history.items : [];

@@ -13,6 +13,7 @@ import axios, {
     type AxiosRequestConfig,
     type InternalAxiosRequestConfig,
 } from "axios";
+import { isSessionRejected } from "./user-auth";
 
 // ─── Token storage keys ───────────────────────────────────────────────────────
 
@@ -112,6 +113,7 @@ apiClient.interceptors.response.use(
             return new Promise((resolve, reject) => {
                 pendingQueue.push({
                     resolve: (token) => {
+                        originalRequest._retry = true;
                         if (originalRequest.headers) {
                             (originalRequest.headers as Record<string, string>)["Authorization"] =
                                 `Bearer ${token}`;
@@ -142,9 +144,10 @@ apiClient.interceptors.response.use(
                     method: "POST",
                     headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ refresh_token: refreshToken }),
+                    signal: AbortSignal.timeout(15_000),
                 },
             );
-            if (!refreshRes.ok) throw new Error("Refresh failed");
+            if (!refreshRes.ok) throw Object.assign(new Error("Refresh failed"), { status: refreshRes.status });
             const tokens = await refreshRes.json();
 
             setTokens(tokens.access_token, tokens.refresh_token);
@@ -158,8 +161,11 @@ apiClient.interceptors.response.use(
             return apiClient(originalRequest);
         } catch (refreshError) {
             processQueue(refreshError, null);
-            clearTokens();
-            redirectToLogin();
+            // A dropped connection or server fault must not sign the viewer out.
+            if (isSessionRejected(refreshError)) {
+                clearTokens();
+                redirectToLogin();
+            }
             return Promise.reject(refreshError);
         } finally {
             isRefreshing = false;

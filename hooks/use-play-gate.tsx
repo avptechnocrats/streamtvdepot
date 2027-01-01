@@ -37,7 +37,7 @@ export function usePlayGate({
     const router = useRouter();
     const pathname = usePathname();
     const searchParams = useSearchParams();
-    const { user } = useAuth();
+    const { user, isLoading: authLoading } = useAuth();
     const { hasAccess, loading: accessLoading } = useContentAccess(
         accessType !== "free" && !!user ? contentId : null,
     );
@@ -50,6 +50,9 @@ export function usePlayGate({
             onPlay();
             return;
         }
+
+        // ── Session still restoring → wait, or a signed-in viewer is sent to /login
+        if (authLoading) return;
 
         // ── Not logged in → redirect to login with returnTo ───────────────────
         if (!user) {
@@ -87,11 +90,11 @@ export function usePlayGate({
             );
             return;
         }
-    }, [accessType, user, accessLoading, hasAccess, onPlay, router, pathname, searchParams, contentId]);
+    }, [accessType, authLoading, user, accessLoading, hasAccess, onPlay, router, pathname, searchParams, contentId]);
 
     return {
         handlePlay,
         hasAccess,
-        accessLoading: accessType !== "free" && !!user && accessLoading,
+        accessLoading: accessType !== "free" && (authLoading || (!!user && accessLoading)),
     };
 }

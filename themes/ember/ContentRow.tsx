@@ -94,7 +94,7 @@ export function PosterCard({ movie, rank, variant = "portrait", contentType = "v
     }
 
     const { data: watchlist = [] } = useQuery({
-        queryKey: ["watchlist"],
+        queryKey: ["watchlist", user?.id],
         queryFn: getWatchlist,
         enabled: !!user,
         staleTime: 60_000,

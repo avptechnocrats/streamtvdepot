@@ -38,7 +38,7 @@ export default function PpvEventWatchPage() {
         refetchInterval: (query) => {
             if (query.state.error) return false;
             const expiry = query.state.data?.stream_url ? playbackAuthorizationExpiry(query.state.data.stream_url) : null;
-            return expiry ? Math.max(1000, expiry - Date.now() - 60_000) : 10 * 60_000;
+            return expiry ? Math.max(10_000, expiry - Date.now() - 60_000) : 10 * 60_000;
         },
         retry: false,
     });

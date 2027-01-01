@@ -11,6 +11,7 @@ import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Loader2, ShieldCheck, XCircle } from "lucide-react";
 import { confirmCheckout } from "@/lib/services/checkout";
+import { safeReturnTo } from "@/lib/return-to";
 import { Button } from "@/components/ui/button";
 
 export default function CheckoutSuccessPage() {
@@ -33,9 +34,9 @@ function CheckoutSuccessInner() {
     const [status, setStatus] = useState<"loading" | "success" | "error">("loading");
     const [invoiceNumber, setInvoiceNumber] = useState<string | null>(null);
     const [errorMsg, setErrorMsg] = useState("");
-    const returnTo = searchParams.get("returnTo") ?? (typeof window !== "undefined"
-        ? (sessionStorage.getItem("sv_checkout_return_to") ?? "/")
-        : "/");
+    // Read once: the effect below clears the stored value.
+    const [returnTo] = useState(() => safeReturnTo(searchParams.get("returnTo")
+        ?? (typeof window !== "undefined" ? sessionStorage.getItem("sv_checkout_return_to") : null)));
 
     useEffect(() => {
         const paymentIntentId = searchParams.get("payment_intent");

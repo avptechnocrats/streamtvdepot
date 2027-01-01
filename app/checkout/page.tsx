@@ -23,6 +23,7 @@ import {
     useStripe,
 } from "@stripe/react-stripe-js";
 import { loadStripe, type Stripe } from "@stripe/stripe-js";
+import { safeReturnTo } from "@/lib/return-to";
 import {
     ChevronLeft,
     CreditCard,
@@ -681,6 +682,8 @@ function StripePaymentForm({ plan, paymentId, clientSecret, amount, currency, re
                     "Payment was charged but we could not activate your plan. Please contact support.",
                 );
             }
+        } else if (paymentIntent?.status === "processing") {
+            onError("Your payment is still processing. Please don't pay again — contact support if your access hasn't started once it clears.");
         } else {
             onError("Payment was not completed. Please try again.");
         }
@@ -1255,9 +1258,13 @@ function PaymentPanel({
                 name: document.title,
                 order_id: initResult.razorpay_order_id,
                 handler: async (response: { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }) => {
-                    const result = await confirmCheckout({ payment_id: initResult.payment_id, ...response });
-                    setStep("success");
-                    onSuccess(result.invoice_number, selectedPlan);
+                    try {
+                        const result = await confirmCheckout({ payment_id: initResult.payment_id, ...response });
+                        setStep("success");
+                        onSuccess(result.invoice_number, selectedPlan);
+                    } catch {
+                        handleError("Payment was charged but we could not activate your plan. Please contact support.");
+                    }
                 },
             });
             razorpay.open();
@@ -1354,7 +1361,7 @@ function PaymentPanel({
                         variant="outline"
                         className="flex-1"
                         onClick={() => {
-                            window.location.href = returnTo || "/";
+                            window.location.href = returnTo;
                         }}
                     >
                         Keep current plan
@@ -1998,7 +2005,7 @@ function CheckoutPageInner() {
         : "checkout";
     const contentId = searchParams.get("contentId");
     const initialPlanId = searchParams.get("planId");
-    const returnTo = searchParams.get("returnTo") ?? "/";
+    const returnTo = safeReturnTo(searchParams.get("returnTo"));
 
     const [video, setVideo] = useState<VideoOut | null>(null);
     const [channel, setChannel] = useState<LiveTvChannelOut | null>(null);

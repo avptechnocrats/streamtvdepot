@@ -213,6 +213,8 @@ function StripePaymentForm({ paymentId, clientSecret, amount, currency, savedPay
             } catch {
                 onError("Payment was charged but we could not activate your plan. Please contact support.");
             }
+        } else if (paymentIntent?.status === "processing") {
+            onError("Your payment is still processing. Please don't pay again — contact support if your access hasn't started once it clears.");
         } else {
             onError("Payment was not completed. Please try again.");
         }

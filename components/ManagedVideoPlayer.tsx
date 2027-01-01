@@ -59,6 +59,9 @@ const DEFAULT_BANNER_DISPLAY_SECONDS = 20;
 const BANNER_REPEAT_INTERVAL_SECONDS = 5 * 60;
 const BANNER_MAX_IMPRESSIONS_PER_SESSION = 3;
 
+const AD_POLICY_TIMEOUT_MS = 8_000;
+const NO_ADS: PlaybackDecision = { ad_mode: "none", playback_url: null, ad_config: null, creatives: [], tracking_token: null };
+
 export default function ManagedVideoPlayer(props: ManagedVideoPlayerProps) {
     const sessionId = useRef(randomId());
     const onErrorRef = useRef(props.onError);
@@ -83,15 +86,17 @@ export default function ManagedVideoPlayer(props: ManagedVideoPlayerProps) {
 
     useEffect(() => {
         let cancelled = false;
-        fetch(`/api/public/playback/video/${props.videoId}?session_id=${encodeURIComponent(sessionId.current)}`, { cache: "no-store" })
+        fetch(`/api/public/playback/video/${props.videoId}?session_id=${encodeURIComponent(sessionId.current)}`, {
+            cache: "no-store",
+            signal: AbortSignal.timeout(AD_POLICY_TIMEOUT_MS),
+        })
             .then(async (response) => {
                 if (!response.ok) throw new Error("Playback policy could not be resolved");
                 return response.json() as Promise<PlaybackDecision>;
             })
             .then((value) => { if (!cancelled) setDecision(value); })
-            .catch((error: unknown) => {
-                if (!cancelled) onErrorRef.current?.(error instanceof Error ? error.message : "Playback policy could not be resolved");
-            });
+            // This only decides ads; entitlement is checked separately, so play without them.
+            .catch(() => { if (!cancelled) setDecision(NO_ADS); });
         return () => { cancelled = true; };
     }, [props.videoId]);
 
@@ -105,7 +110,11 @@ export default function ManagedVideoPlayer(props: ManagedVideoPlayerProps) {
                     : authorizeVideoPlayback(props.videoId),
             )
             .then(({ stream_url }) => { if (!cancelled) setAuthorizedSource(stream_url); })
-            .catch(() => { if (!cancelled) setAuthorizedSource(props.fallbackSrc); });
+            .catch(() => {
+                if (cancelled) return;
+                if (props.fallbackSrc) setAuthorizedSource(props.fallbackSrc);
+                else onErrorRef.current?.("This video is not available right now.");
+            });
         return () => { cancelled = true; };
     }, [props.videoId, props.channelId, props.fallbackSrc]);
 
@@ -126,7 +135,7 @@ export default function ManagedVideoPlayer(props: ManagedVideoPlayerProps) {
                 tracking_token: decision.tracking_token,
             }),
             keepalive: true,
-        });
+        }).catch(() => undefined);
     }, [decision?.tracking_token, props.videoId]);
 
     const displayAds = useMemo(

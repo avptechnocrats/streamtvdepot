@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import SeriesDetails from "../_components/SeriesDetails";
+import { fetchSeriesMetadata } from "@/lib/server/storefront";
 
-export const metadata: Metadata = {
-    title: "Series Details",
-    description: "Explore seasons, discover episodes, and continue watching your favorite series.",
-};
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
+    return fetchSeriesMetadata((await params).id);
+}
 
 export default async function SeriesDetailsPage({ params }: { params: Promise<{ id: string }> }) {
     const { id } = await params;

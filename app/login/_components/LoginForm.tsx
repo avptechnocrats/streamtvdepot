@@ -15,15 +15,13 @@ import { userLogin, userResendVerification, userVerifyEmail, userSendPhoneOtp, u
 import type { SocialAuthConfigOut } from "@/lib/services/site-settings";
 import SiteLogo from "@/components/SiteLogo";
 import { useTenantName } from "@/hooks/use-tenant-name";
+import { safeReturnTo } from "@/lib/return-to";
 
 export default function LoginForm({ initialSocialAuthConfig }: { initialSocialAuthConfig: SocialAuthConfigOut | null }) {
     const router = useRouter();
     const tenantName = useTenantName();
     const searchParams = useSearchParams();
-    const requestedReturnTo = searchParams.get("returnTo") ?? "/";
-    const returnTo = requestedReturnTo.startsWith("/") && !requestedReturnTo.startsWith("//")
-        ? requestedReturnTo
-        : "/";
+    const returnTo = safeReturnTo(searchParams.get("returnTo"));
     const { login, user, isLoading: authLoading } = useAuth();
     const loginRedirecting = useRef(false);
 

@@ -217,7 +217,9 @@ function RelatedMovies({ ids }: { ids: string[] }) {
 
     const { data: videos, isLoading } = useQuery({
         queryKey: ["related-videos", ...ids],
-        queryFn: () => Promise.all(ids.map(getVideo)),
+        // One unpublished title must not hide the rest of the row.
+        queryFn: async () => (await Promise.allSettled(ids.map(getVideo)))
+            .flatMap(result => result.status === "fulfilled" ? [result.value] : []),
         enabled: ids.length > 0,
     });
 
@@ -384,7 +386,7 @@ export default function MovieDetailsPage() {
     const rentalPrice = useVideoRentalPrice(video?.subscription_plan_ids, video?.ppv_price);
 
     const { data: watchlist = [] } = useQuery({
-        queryKey: ["watchlist"],
+        queryKey: ["watchlist", user?.id],
         queryFn: getWatchlist,
         enabled: !!user,
         staleTime: 60_000,
@@ -556,6 +558,11 @@ export default function MovieDetailsPage() {
                             if (historyKey) removeWatchHistoryItem(historyKey, video.id);
                         }}
                         onClose={() => setShowPlayer(false)}
+                        onError={() => {
+                            flushWatchProgress();
+                            setShowPlayer(false);
+                            toast({ title: "This movie could not be played", description: "Please try again.", variant: "destructive" });
+                        }}
                         className="h-full w-full"
                     />
                 </div>

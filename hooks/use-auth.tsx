@@ -1,13 +1,14 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { userRefresh } from "@/lib/services/user-auth";
+import { isSessionRejected, userRefresh } from "@/lib/services/user-auth";
 import { getMyProfile } from "@/lib/services/user-profile";
 
 const ACCESS_KEY = "sv_access_token";
 const REFRESH_KEY = "sv_refresh_token";
 const GEO_CACHE_KEY = "sv_geo_country";
 const REFRESH_EARLY_MS = 60_000;
+const REFRESH_RETRY_MS = 30_000;
 
 /**
  * Detect the user's country from their IP using Cloudflare's CDN trace endpoint.
@@ -107,11 +108,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     /** Fetch profile from API and merge country into user state.
      *  Falls back to IP geolocation when the profile has no country set. */
     const enrichWithProfile = useCallback(async (baseUser: AuthUser) => {
+        // The viewer may have signed out or switched account while this was loading.
+        const apply = (details: Partial<AuthUser>) =>
+            setUser((current) => (current?.id === baseUser.id ? { ...current, ...details } : current));
         try {
             const profile = await getMyProfile();
             const country = profile.country ?? await detectCountryFromIP();
-            setUser({
-                ...baseUser,
+            apply({
                 email: profile.email ?? baseUser.email,
                 full_name: profile.full_name ?? baseUser.full_name,
                 phone: profile.phone,
@@ -121,7 +124,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         } catch {
             // Profile fetch failed — still attempt IP geolocation
             const country = await detectCountryFromIP();
-            setUser({ ...baseUser, country: country ?? null, avatar_url: baseUser.avatar_url ?? null });
+            if (country) apply({ country });
         }
     }, []);
 
@@ -131,7 +134,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const payload = decodePayload(access);
         const baseUser = payload ? payloadToUser(payload) : null;
         setAccessToken(access);
-        setUser(baseUser);
+        // Keep the loaded profile on a token renewal; dropping it would restart an open checkout.
+        setUser((current) => (current && current.id === baseUser?.id ? current : baseUser));
         if (baseUser) enrichWithProfile(baseUser);
     }, [enrichWithProfile]);
 
@@ -166,7 +170,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // Access token expired — try silent refresh
         userRefresh(refresh)
             .then((tokens) => applyTokens(tokens.access_token, tokens.refresh_token))
-            .catch(() => logout())
+            .catch((error) => {
+                // Offline or a server fault: stay signed in and let the renewal effect retry.
+                if (isSessionRejected(error)) logout();
+                else applyTokens(access, refresh);
+            })
             .finally(() => setIsLoading(false));
     }, [applyTokens, logout]);
 
@@ -182,17 +190,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const payload = decodePayload(accessToken);
         if (!refreshToken || typeof payload?.exp !== "number") return;
 
+        let cancelled = false;
         let refreshStarted = false;
+        let refreshTimer: number | undefined;
         const refreshSession = () => {
             if (refreshStarted) return;
             refreshStarted = true;
+            window.clearTimeout(refreshTimer);
             userRefresh(refreshToken)
-                .then((tokens) => applyTokens(tokens.access_token, tokens.refresh_token))
-                .catch(() => logout());
+                .then((tokens) => {
+                    if (!cancelled) applyTokens(tokens.access_token, tokens.refresh_token);
+                })
+                .catch((error) => {
+                    if (cancelled) return;
+                    if (isSessionRejected(error)) {
+                        logout();
+                        return;
+                    }
+                    refreshStarted = false;
+                    refreshTimer = window.setTimeout(refreshSession, REFRESH_RETRY_MS);
+                });
         };
 
         const refreshAt = payload.exp * 1000 - REFRESH_EARLY_MS;
-        const refreshTimer = window.setTimeout(
+        refreshTimer = window.setTimeout(
             refreshSession,
             Math.max(0, refreshAt - Date.now()),
         );
@@ -204,6 +225,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         document.addEventListener("visibilitychange", handleVisibilityChange);
         return () => {
+            cancelled = true;
             window.clearTimeout(refreshTimer);
             document.removeEventListener("visibilitychange", handleVisibilityChange);
         };

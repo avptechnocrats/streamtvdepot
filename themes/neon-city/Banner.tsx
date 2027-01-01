@@ -71,7 +71,7 @@ export default function Banner() {
     const { user } = useAuth();
     const queryClient = useQueryClient();
     const { data: watchlist = [] } = useQuery({
-        queryKey: ["watchlist"],
+        queryKey: ["watchlist", user?.id],
         queryFn: getWatchlist,
         enabled: !!user,
         staleTime: 60_000,

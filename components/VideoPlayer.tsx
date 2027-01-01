@@ -245,6 +245,13 @@ export function detectInitialBandwidth(): number {
 
 const IMA_SDK_URL = "https://imasdk.googleapis.com/js/sdkloader/ima3.js";
 
+/** Backoff before each reload after a stream failure; the error surfaces once these run out. */
+const RECOVERY_DELAYS_MS = [1_000, 2_000, 4_000];
+/** This much playback after a reload counts as recovered and restores the full retry budget. */
+const RECOVERED_AFTER_SECONDS = 10;
+/** VHS can stop fetching without raising an error, so a frozen position also counts as a failure. */
+const STALL_TIMEOUT_MS = 15_000;
+
 /** Load the IMA SDK if needed, then poll until window.google?.ima is defined or the timeout elapses. */
 function loadIma(timeoutMs = 10_000): Promise<void> {
     if (!document.querySelector(`script[src="${IMA_SDK_URL}"]`)) {
@@ -381,7 +388,7 @@ export default function VideoPlayer({
     const togglePlay = useCallback(() => {
         const p = playerRef.current;
         if (!p) return;
-        p.paused() ? p.play() : p.pause();
+        p.paused() ? void p.play()?.catch(() => undefined) : p.pause();
     }, []);
 
     const toggleMute = useCallback(() => {
@@ -398,10 +405,15 @@ export default function VideoPlayer({
     }, []);
 
     const toggleFullscreen = useCallback(() => {
+        const wrapper = wrapperRef.current;
         if (document.fullscreenElement) {
-            document.exitFullscreen();
+            void document.exitFullscreen().catch(() => undefined);
+        } else if (wrapper?.requestFullscreen) {
+            void wrapper.requestFullscreen().catch(() => undefined);
         } else {
-            wrapperRef.current?.requestFullscreen();
+            // iPhone Safari only allows fullscreen on the media element itself.
+            const media = wrapper?.querySelector("video") as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null | undefined;
+            try { media?.webkitEnterFullscreen?.(); } catch { /* metadata not loaded yet */ }
         }
     }, []);
 
@@ -471,6 +483,8 @@ export default function VideoPlayer({
         const onKey = (e: KeyboardEvent) => {
             const tag = (e.target as HTMLElement).tagName;
             if (tag === "INPUT" || tag === "TEXTAREA") return;
+            // Leave browser shortcuts such as Cmd/Ctrl+F alone.
+            if (e.metaKey || e.ctrlKey || e.altKey) return;
             if (e.key === " " || e.key === "k") { e.preventDefault(); togglePlay(); revealControls(); }
             if (e.key === "ArrowLeft") { e.preventDefault(); seekBy(-10); revealControls(); }
             if (e.key === "ArrowRight") { e.preventDefault(); seekBy(10); revealControls(); }
@@ -491,6 +505,8 @@ export default function VideoPlayer({
         // never leaves an orphaned instance whose IMA/DOM teardown then throws.
         let localPlayer: ExtendedPlayer | null = null;
         let removeScrubbing: (() => void) | undefined;
+        let recoveryTimer: ReturnType<typeof setTimeout> | undefined;
+        let stopRecovery: (() => void) | undefined;
 
         const init = async () => {
             // Load all plugins on the client only (avoids SSR issues)
@@ -551,6 +567,7 @@ export default function VideoPlayer({
                 // other autoplay surfaces still start on their own — OTT standard.
                 autoplay: autoPlay ? "any" : false,
                 muted,
+                playsinline: true,
                 poster,
                 fluid: true,
                 aspectRatio: "16:9",
@@ -558,7 +575,8 @@ export default function VideoPlayer({
                 html5: {
                     vhs: {
                         overrideNative: true,
-                        smoothQualityChange: true,
+                        // Size renditions to physical pixels; CSS pixels look soft on HiDPI screens.
+                        useDevicePixelRatio: true,
                         // false → VHS picks the rendition that matches the
                         // initial bandwidth estimate instead of always starting
                         // at the lowest quality and ramping up.
@@ -569,7 +587,7 @@ export default function VideoPlayer({
                         // value is provided by the caller.
                         bandwidth: initialBandwidth ?? detectInitialBandwidth(),
                         withCredentials,
-                        experimentalLLHLS: lowLatency,
+                        llhls: lowLatency,
                     },
                     nativeAudioTracks: false,
                     nativeVideoTracks: false,
@@ -723,33 +741,33 @@ export default function VideoPlayer({
             }
 
             // ── 5. AES-128 DRM: inject auth header on #EXT-X-KEY requests ────
-            //    VHS's beforeRequest hook intercepts all XHR including key fetches.
+            //    VHS's onRequest hook intercepts all XHR including key fetches.
             //    Filtering on /drm/key/ prevents sending the token to S3/CDN.
             //    We hook on "loadstart" (not "loadedmetadata") because VHS downloads
             //    the AES key BEFORE loadedmetadata fires; loadstart is early enough.
             {
+                const authorizeRequest = (options: any) => {
+                    if (typeof options.uri === "string") {
+                        options.uri = authorizePlaybackRequest(options.uri, authorizationRef.current);
+                    }
+                    if (
+                        resolvedDrmToken &&
+                        typeof options.uri === "string" &&
+                        options.uri.includes("/drm/key/")
+                    ) {
+                        options.headers = {
+                            ...(options.headers ?? {}),
+                            Authorization: `Bearer ${resolvedDrmToken}`,
+                        };
+                    }
+                    return options;
+                };
+                // Hooks are kept in a Set, so registering the same function again is harmless.
                 const _injectDrmHook = () => {
                     if (cancelled) return;
                     const tech = player.tech(true) as any;
                     const vhs = tech?.vhs ?? tech?.hls;
-                    if (vhs?.xhr) {
-                        vhs.xhr.beforeRequest = (options: any) => {
-                            if (typeof options.uri === "string") {
-                                options.uri = authorizePlaybackRequest(options.uri, authorizationRef.current);
-                            }
-                            if (
-                                resolvedDrmToken &&
-                                typeof options.uri === "string" &&
-                                options.uri.includes("/drm/key/")
-                            ) {
-                                options.headers = {
-                                    ...(options.headers ?? {}),
-                                    Authorization: `Bearer ${resolvedDrmToken}`,
-                                };
-                            }
-                            return options;
-                        };
-                    }
+                    vhs?.xhr?.onRequest?.(authorizeRequest);
                 };
                 player.on("xhr-hooks-ready", _injectDrmHook);
                 player.ready(_injectDrmHook);
@@ -853,11 +871,96 @@ export default function VideoPlayer({
                 });
             }
 
+            // Reload the stream at the same position before giving up, so a network blip or an
+            // encoder restart does not end the session.
+            let recoveryAttempt = 0;
+            let healthySeconds = 0;
+            let hasPlayed = false;
+            let reloading = false;
+            let awaitingNetwork = false;
+            let failed = false;
+            let lastPosition = 0;
+            let lastProgressAt = Date.now();
+            // Kept until applied: a reload that fails early reports position 0.
+            let resumePoint: { position: number; play: boolean } | null = null;
+
+            const fail = (message: string) => {
+                failed = true;
+                stopRecovery?.();
+                analyticsRef.current?.error();
+                if (!player.error()) player.error({ code: 2, message } as any);
+                onError?.(message);
+            };
+            const recover = (message: string) => {
+                if (reloading || failed) return;
+                resumePoint ??= {
+                    position: Number.isFinite(player.duration() ?? 0) ? player.currentTime() ?? 0 : 0,
+                    play: hasPlayed ? !player.paused() : autoPlay,
+                };
+                awaitingNetwork = !navigator.onLine;
+                if (!awaitingNetwork && recoveryAttempt >= RECOVERY_DELAYS_MS.length) {
+                    fail(message);
+                    return;
+                }
+                analyticsRef.current?.wait();
+                if (player.error()) player.error(null as any);
+                if (awaitingNetwork) return;
+                reloading = true;
+                healthySeconds = 0;
+                recoveryTimer = setTimeout(() => {
+                    reloading = false;
+                    if (cancelled || player.isDisposed()) return;
+                    lastProgressAt = Date.now();
+                    player.src({ ...contentSource, src: authorizationRef.current });
+                }, RECOVERY_DELAYS_MS[recoveryAttempt]);
+                recoveryAttempt += 1;
+            };
+
+            player.on("playing", () => { hasPlayed = true; });
+            player.on("loadedmetadata", () => {
+                if (!resumePoint) return;
+                const { position, play } = resumePoint;
+                resumePoint = null;
+                if (position > 0) {
+                    lastPlaybackTimeRef.current = position;
+                    player.currentTime(position);
+                }
+                if (play) void player.play()?.catch(() => undefined);
+            });
+            player.on("timeupdate", () => {
+                const position = player.currentTime() ?? 0;
+                const advanced = position - lastPosition;
+                if (advanced === 0) return;
+                lastPosition = position;
+                lastProgressAt = Date.now();
+                // Larger jumps are seeks, not playback.
+                if (advanced > 0 && advanced < 2) healthySeconds += advanced;
+                if (healthySeconds >= RECOVERED_AFTER_SECONDS) recoveryAttempt = 0;
+            });
             player.on("error", () => {
                 const err = player.error();
-                analyticsRef.current?.error();
-                onError?.(err?.message ?? "An unknown playback error occurred.");
+                if (!err || failed) return;
+                const message = err.message || "An unknown playback error occurred.";
+                if (isPlayingAd()) fail(message);
+                else recover(message);
             });
+
+            const watchdog = setInterval(() => {
+                const idle = (player.paused() && !resumePoint?.play) || player.ended();
+                if (!hasPlayed || idle || reloading || isPlayingAd()) lastProgressAt = Date.now();
+                else if (navigator.onLine && Date.now() - lastProgressAt >= STALL_TIMEOUT_MS) recover("The stream stopped responding.");
+            }, 1_000);
+            const onOnline = () => {
+                const stalled = hasPlayed && !player.paused() && Date.now() - lastProgressAt > 3_000;
+                if (!awaitingNetwork && !stalled) return;
+                recoveryAttempt = 0;
+                recover("The stream stopped responding.");
+            };
+            window.addEventListener("online", onOnline);
+            stopRecovery = () => {
+                clearInterval(watchdog);
+                window.removeEventListener("online", onOnline);
+            };
         };
 
         init().catch((err: unknown) => {
@@ -869,6 +972,8 @@ export default function VideoPlayer({
 
         return () => {
             cancelled = true;
+            clearTimeout(recoveryTimer);
+            stopRecovery?.();
             removeScrubbing?.();
             const player = localPlayer;
             localPlayer = null;

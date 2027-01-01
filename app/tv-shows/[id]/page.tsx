@@ -175,7 +175,7 @@ export default function ChannelDetailPage() {
 
     // Reuses the same queryKey as the TV Shows page — served from cache on navigation
     const { data: allChannels } = useQuery({
-        queryKey: ["live-tv-channels-banner"],
+        queryKey: ["live-tv-channels-watch-regions"],
         queryFn: () => listLiveTvChannels({ page_size: 100 }),
         staleTime: 5 * 60 * 1000,
         retry: 1,
